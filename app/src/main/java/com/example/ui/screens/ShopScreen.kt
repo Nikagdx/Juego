@@ -131,7 +131,7 @@ data class ShopIconSpec(
 private val CATEGORY_FALLBACK_ICONS: Map<String, ShopIconSpec> = mapOf(
     "skin" to ShopIconSpec(R.drawable.ic_shop_skin_kami, Color(0xFFA855F7), Color(0xFF1F1630), "SKIN"),
     "character" to ShopIconSpec(R.drawable.ic_shop_skin_ryu, Color(0xFF00E5FF), Color(0xFF11222B), "AGENTE"),
-    "weapon" to ShopIconSpec(R.drawable.ic_shop_weapon_rifle, Color(0xFFFACC15), Color(0xFF262010), "ARMA"),
+    "weapon" to ShopIconSpec(R.drawable.ic_weapon_rifle, Color(0xFFFACC15), Color(0xFF262010), "ARMA"),
     "glider" to ShopIconSpec(R.drawable.ic_shop_glider, Color(0xFF60A5FA), Color(0xFF131D2C), "ALA"),
     "backpack" to ShopIconSpec(R.drawable.ic_shop_backpack, Color(0xFF38BDF8), Color(0xFF10222E), "MOCHILA"),
     "crate" to ShopIconSpec(R.drawable.ic_shop_crate, Color(0xFFF59E0B), Color(0xFF261C10), "CAJA"),
@@ -158,13 +158,19 @@ private val ITEM_ICONS: Map<String, ShopIconSpec> = mapOf(
     "shade_demon" to ShopIconSpec(R.drawable.ic_shop_skin_nyx, Color(0xFFFB7185), Color(0xFF2A141D), "NYX"),
     "shop_shade_demon" to ShopIconSpec(R.drawable.ic_shop_skin_nyx, Color(0xFFFB7185), Color(0xFF2A141D), "NYX"),
     "nyx_drone" to ShopIconSpec(R.drawable.ic_shop_skin_nyx, Color(0xFFFB7185), Color(0xFF2A141D), "NYX"),
-    // Armas
-    "cyber_ar" to ShopIconSpec(R.drawable.ic_shop_weapon_rifle, Color(0xFFFACC15), Color(0xFF262010), "RIFLE"),
-    "fb_cyber_ar" to ShopIconSpec(R.drawable.ic_shop_weapon_rifle, Color(0xFFFACC15), Color(0xFF262010), "RIFLE"),
-    "rifle_dragon" to ShopIconSpec(R.drawable.ic_shop_weapon_rifle, Color(0xFFFB923C), Color(0xFF2A1910), "DRAGÓN"),
-    "rail_nova" to ShopIconSpec(R.drawable.ic_shop_weapon_sniper, Color(0xFF22D3EE), Color(0xFF10242A), "RAIL"),
-    "shop_rail_nova" to ShopIconSpec(R.drawable.ic_shop_weapon_sniper, Color(0xFF22D3EE), Color(0xFF10242A), "RAIL"),
-    "sniper_glacial" to ShopIconSpec(R.drawable.ic_shop_weapon_sniper, Color(0xFF7DD3FC), Color(0xFF102230), "SNIPER"),
+    // Armas (siluetas tácticas detalladas)
+    "cyber_ar" to ShopIconSpec(R.drawable.ic_weapon_rifle, Color(0xFFFACC15), Color(0xFF262010), "RIFLE"),
+    "fb_cyber_ar" to ShopIconSpec(R.drawable.ic_weapon_rifle, Color(0xFFFACC15), Color(0xFF262010), "RIFLE"),
+    "rifle_dragon" to ShopIconSpec(R.drawable.ic_weapon_rifle, Color(0xFFFB923C), Color(0xFF2A1910), "DRAGÓN"),
+    "rail_nova" to ShopIconSpec(R.drawable.ic_weapon_railgun, Color(0xFF22D3EE), Color(0xFF10242A), "RAIL"),
+    "shop_rail_nova" to ShopIconSpec(R.drawable.ic_weapon_railgun, Color(0xFF22D3EE), Color(0xFF10242A), "RAIL"),
+    "sniper_glacial" to ShopIconSpec(R.drawable.ic_weapon_sniper, Color(0xFF7DD3FC), Color(0xFF102230), "SNIPER"),
+    "neon_sniper" to ShopIconSpec(R.drawable.ic_weapon_sniper, Color(0xFF7DD3FC), Color(0xFF102230), "SNIPER"),
+    "volt_smg" to ShopIconSpec(R.drawable.ic_weapon_smg, Color(0xFFA855F7), Color(0xFF201531), "SMG"),
+    "plasma_shotgun" to ShopIconSpec(R.drawable.ic_weapon_shotgun, Color(0xFFFB7185), Color(0xFF2A1419), "ESCOPETA"),
+    "pulse_pistol" to ShopIconSpec(R.drawable.ic_weapon_pistol, Color(0xFF38BDF8), Color(0xFF112030), "PISTOLA"),
+    "neon_katana" to ShopIconSpec(R.drawable.ic_weapon_katana, Color(0xFF00E5FF), Color(0xFF10232B), "KATANA"),
+    "emp_grenade" to ShopIconSpec(R.drawable.ic_weapon_grenade, Color(0xFFFB923C), Color(0xFF2A1910), "EMP"),
     // Planeadores y mochilas
     "glider_gold" to ShopIconSpec(R.drawable.ic_shop_glider, Color(0xFFFACC15), Color(0xFF262010), "ÁUREO"),
     "shop_glider_gold" to ShopIconSpec(R.drawable.ic_shop_glider, Color(0xFFFACC15), Color(0xFF262010), "ÁUREO"),
@@ -226,7 +232,7 @@ private fun fallbackShopItems(): List<ShopItem> = listOf(
         itemRefId = "nova_valkyrie",
         rarity = "LEGENDARY",
         coinPrice = 0L,
-        diamondPrice = 180L
+        diamondPrice = 390L
     ),
     ShopItem(
         id = "fb_cyber_ar",
@@ -236,8 +242,8 @@ private fun fallbackShopItems(): List<ShopItem> = listOf(
         itemType = "weapon",
         itemRefId = "cyber_ar",
         rarity = "EPIC",
-        coinPrice = 900L,
-        diamondPrice = 45L
+        coinPrice = 2600L,
+        diamondPrice = 180L
     ),
     ShopItem(
         id = "fb_pet_kitsune",
@@ -247,8 +253,8 @@ private fun fallbackShopItems(): List<ShopItem> = listOf(
         itemType = "pet",
         itemRefId = "pet_kitsune",
         rarity = "EPIC",
-        coinPrice = 1200L,
-        diamondPrice = 60L
+        coinPrice = 2400L,
+        diamondPrice = 160L
     ),
     ShopItem(
         id = "fb_emote_victory",
@@ -258,8 +264,8 @@ private fun fallbackShopItems(): List<ShopItem> = listOf(
         itemType = "emote",
         itemRefId = "victory_pose",
         rarity = "RARE",
-        coinPrice = 450L,
-        diamondPrice = 20L
+        coinPrice = 1200L,
+        diamondPrice = 80L
     )
 )
 
@@ -821,12 +827,68 @@ fun ShopScreen(
                                 }
 
                                 val owned = isOwned(item)
-                                val defaultUseDiamonds = item.finalDiamondPrice > 0L && item.finalCoinPrice <= 0L
-                                val primaryPriceText = if (defaultUseDiamonds) "${item.finalDiamondPrice} ◆" else "${item.finalCoinPrice} M"
+                                val hasBothCurrencies = item.finalCoinPrice > 0L && item.finalDiamondPrice > 0L
+                                var selectedUseDiamonds by remember(item.id) {
+                                    mutableStateOf(item.finalDiamondPrice > 0L && item.finalCoinPrice <= 0L)
+                                }
+                                val useDiamondsNow = when {
+                                    hasBothCurrencies -> selectedUseDiamonds
+                                    item.finalDiamondPrice > 0L -> true
+                                    else -> false
+                                }
+                                val primaryPriceText = if (useDiamondsNow) "${item.finalDiamondPrice} ◆" else "${item.finalCoinPrice} M"
+
+                                if (!owned && hasBothCurrencies) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .minimumInteractiveComponentSize()
+                                                .height(30.dp)
+                                                .clip(RoundedCornerShape(5.dp))
+                                                .background(if (!selectedUseDiamonds) MatteSurfaceSolid else VoidBlack.copy(alpha = 0.55f))
+                                                .border(1.dp, if (!selectedUseDiamonds) CtaYellowClean else MatteBorderSubtle, RoundedCornerShape(5.dp))
+                                                .clickable { selectedUseDiamonds = false }
+                                                .testTag("shop_currency_coins_btn"),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Text(
+                                                text = "ORO ${item.finalCoinPrice}",
+                                                fontSize = 8.5.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = if (!selectedUseDiamonds) CtaYellowClean else TextSecondary,
+                                                maxLines = 1
+                                            )
+                                        }
+                                        Box(
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .minimumInteractiveComponentSize()
+                                                .height(30.dp)
+                                                .clip(RoundedCornerShape(5.dp))
+                                                .background(if (selectedUseDiamonds) MatteSurfaceSolid else VoidBlack.copy(alpha = 0.55f))
+                                                .border(1.dp, if (selectedUseDiamonds) NeonCyan else MatteBorderSubtle, RoundedCornerShape(5.dp))
+                                                .clickable { selectedUseDiamonds = true }
+                                                .testTag("shop_currency_diamonds_btn"),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Text(
+                                                text = "${item.finalDiamondPrice} ◆",
+                                                fontSize = 8.5.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = if (selectedUseDiamonds) NeonCyan else TextSecondary,
+                                                maxLines = 1
+                                            )
+                                        }
+                                    }
+                                }
 
                                 // Botón principal OBTENER (#facc15)
                                 Button(
-                                    onClick = { executeBuy(item, defaultUseDiamonds) },
+                                    onClick = { executeBuy(item, useDiamondsNow) },
                                     enabled = !owned && !buyInFlight,
                                     shape = RoundedCornerShape(6.dp),
                                     colors = ButtonDefaults.buttonColors(

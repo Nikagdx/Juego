@@ -101,7 +101,7 @@ data class BattlePassState(
     val seasonId: String = "s1-cyberclub",
     val level: Int = 1,
     val xp: Long = 0L,
-    val xpPerLevel: Long = 1000L,
+    val xpPerLevel: Long = 1500L,
     val isPremium: Boolean = false,
     val claimedFree: Set<Int> = emptySet(),
     val claimedPremium: Set<Int> = emptySet(),
@@ -133,7 +133,7 @@ fun resolveBattlePassState(
         seasonId = seasonId,
         level = 1,
         xp = 0L,
-        xpPerLevel = 1000L,
+        xpPerLevel = 1500L,
         isPremium = false,
         claimedFree = emptySet(),
         claimedPremium = emptySet(),
@@ -141,7 +141,7 @@ fun resolveBattlePassState(
     )
     if (profile == null) return fallback
     return runCatching {
-        val safeXpPerLevel = 1000L
+        val safeXpPerLevel = 1500L
         val safeXp = profile.battlePassXp.coerceAtLeast(0L)
         val safeLevel = (1L + (safeXp / safeXpPerLevel)).toInt().coerceIn(1, 50)
         val safeFree = profile.claimedFreeTiers
@@ -278,7 +278,7 @@ fun buildBattlePassTierForLevel(level: Int): BattlePassTier {
     if (existing != null) return existing
     return BattlePassTier(
         level = level.coerceIn(1, 50),
-        xpRequired = level.coerceIn(1, 50) * 1000L,
+        xpRequired = level.coerceIn(1, 50) * 1500L,
         freeLabel = pair?.free?.label ?: "${150 + level * 15} Monedas",
         freeCoins = pair?.free?.coins ?: (150 + level * 15).toLong(),
         freeDiamonds = pair?.free?.diamonds ?: 0L,
@@ -600,7 +600,7 @@ fun CyberBattlePassContent(
                         modifier = Modifier.size(15.dp)
                     )
                     Text(
-                        text = "MEJORAR A PREMIUM",
+                        text = "PREMIUM · 499 ◆",
                         fontSize = 9.5.sp,
                         fontWeight = FontWeight.Black,
                         color = VoidBlack,

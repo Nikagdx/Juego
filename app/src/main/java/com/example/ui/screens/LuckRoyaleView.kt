@@ -2,6 +2,9 @@ package com.example.ui.screens
 
 import androidx.activity.compose.BackHandler
 import androidx.annotation.DrawableRes
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -30,12 +33,12 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.Casino
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Diamond
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -47,6 +50,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -54,6 +58,7 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -76,6 +81,8 @@ import com.example.ui.theme.NeonCyan
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
 import com.example.ui.theme.VoidBlack
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlin.random.Random
 
 data class RoyalePrize(
@@ -115,8 +122,8 @@ val DEFAULT_ROYALE_BANNERS: List<RoyaleBanner> = listOf(
         id = "royale_magic_aegis",
         title = "RULETA MÁGICA",
         subtitle = "Elimina 2 premios y gira",
-        spinCostDiamonds = 19L,
-        fiveSpinCostDiamonds = 79L,
+        spinCostDiamonds = 29L,
+        fiveSpinCostDiamonds = 129L,
         supportsExclusion = true,
         bannerResId = R.drawable.img_season7_banner_1798520451688,
         featuredName = "Rifle Égida de Plata",
@@ -141,8 +148,8 @@ val DEFAULT_ROYALE_BANNERS: List<RoyaleBanner> = listOf(
         id = "royale_evo_arms",
         title = "ARMA EVOLUTIVA",
         subtitle = "Aspecto legendario NV.1–7",
-        spinCostDiamonds = 29L,
-        fiveSpinCostDiamonds = 129L,
+        spinCostDiamonds = 39L,
+        fiveSpinCostDiamonds = 179L,
         supportsExclusion = false,
         bannerResId = R.drawable.img_event_cyber_banner_1798149495750,
         featuredName = "SMG Eclipse Carmesí",
@@ -167,8 +174,8 @@ val DEFAULT_ROYALE_BANNERS: List<RoyaleBanner> = listOf(
         id = "royale_elite_agents",
         title = "AGENTES ÉLITE",
         subtitle = "Aspectos tácticos limitados",
-        spinCostDiamonds = 25L,
-        fiveSpinCostDiamonds = 109L,
+        spinCostDiamonds = 35L,
+        fiveSpinCostDiamonds = 159L,
         supportsExclusion = true,
         bannerResId = R.drawable.img_login_moon_city_1798520452283,
         featuredName = "Pack Operador Noctis",
@@ -223,60 +230,114 @@ fun LuckRoyaleView(
         return
     }
 
+    val scope = rememberCoroutineScope()
+    val spinGuard = remember { ActionGuard() }
+
     var selectedBannerId by remember(safeBanners) { mutableStateOf(safeBanners.first().id) }
     val banner = remember(safeBanners, selectedBannerId) {
         safeBanners.firstOrNull { it.id == selectedBannerId } ?: safeBanners.first()
     }
 
-    // Track per-banner excluded (max 2) and won prizes (no-repeat board), seeded with ownedIds
-    var excludedDraft by remember(banner.id) { mutableStateOf(emptySet<String>()) }
-    var confirmedExcluded by remember(banner.id) { mutableStateOf(emptySet<String>()) }
-    var wonPrizeIds by remember(banner.id, ownedIds) { mutableStateOf(ownedIds) }
-    var spinInFlight by remember { mutableStateOf(false) }
-    var lastResultText by remember(banner.id) { mutableStateOf<String?>(null) }
-    val spinGuard = remember(banner.id) { ActionGuard() }
+    // Persistent per-banner maps so switching banners never loses progress or exclusions
+    var excludedDraftByBanner by remember { mutableStateOf(emptyMap<String, Set<String>>()) }
+    var confirmedExcludedByBanner by remember { mutableStateOf(emptyMap<String, Set<String>>()) }
+    var wonByBanner by remember { mutableStateOf(emptyMap<String, Set<String>>()) }
+    var statusByBanner by remember { mutableStateOf(emptyMap<String, String>()) }
 
-    val exclusionsLocked = !banner.supportsExclusion || confirmedExcluded.size == 2
+    var spinInFlight by remember { mutableStateOf(false) }
+    var highlightedPrizeId by remember { mutableStateOf<String?>(null) }
+
+    val bannerPrizeIds = remember(banner.prizes) { banner.prizes.map { it.id }.toSet() }
+    val excludedDraft = excludedDraftByBanner[banner.id].orEmpty().intersect(bannerPrizeIds)
+    val confirmedExcluded = confirmedExcludedByBanner[banner.id].orEmpty().intersect(bannerPrizeIds)
+    val externalWon = remember(ownedIds, bannerPrizeIds) { ownedIds.intersect(bannerPrizeIds) }
+    val wonPrizeIds = remember(wonByBanner, banner.id, externalWon) {
+        wonByBanner[banner.id].orEmpty() + externalWon
+    }
+
+    val exclusionsLocked = !banner.supportsExclusion || confirmedExcluded.size >= 2
     val remainingPool = remember(banner.prizes, confirmedExcluded, wonPrizeIds) {
         banner.prizes.filter { it.id !in confirmedExcluded && it.id !in wonPrizeIds }
+    }
+    val statusText = statusByBanner[banner.id]
+
+    fun setStatus(text: String) {
+        statusByBanner = statusByBanner + (banner.id to text)
+    }
+
+    fun resetBannerBoard() {
+        if (spinInFlight) return
+        excludedDraftByBanner = excludedDraftByBanner - banner.id
+        confirmedExcludedByBanner = confirmedExcludedByBanner - banner.id
+        wonByBanner = wonByBanner - banner.id
+        highlightedPrizeId = null
+        setStatus(if (banner.supportsExclusion) "Tablero reiniciado. Elige 2 premios para eliminar." else "Tablero reiniciado. ¡Listo para girar!")
     }
 
     fun triggerSpin(count: Int) {
         if (spinInFlight) return
         if (!exclusionsLocked) {
-            lastResultText = "Selecciona 2 ítems para eliminar y pulsa CONFIRMAR."
+            setStatus("Primero toca 2 premios para eliminar (${excludedDraft.size}/2) y pulsa CONFIRMAR.")
             return
         }
         if (remainingPool.isEmpty()) {
-            lastResultText = "Ya obtuviste todos los premios de este tablero."
+            setStatus("Ya obtuviste todos los premios. Pulsa REINICIAR.")
             return
         }
         val cost = if (count >= 5) banner.fiveSpinCostDiamonds else banner.spinCostDiamonds
-        if (diamondsBalance < cost && onSpinRoyale != null) {
-            lastResultText = "Necesitas $cost Gemas para girar."
+        if (diamondsBalance < cost) {
+            setStatus("Necesitas $cost Gemas para girar (tienes $diamondsBalance).")
             return
         }
-        val guardKey = "spin_${banner.id}_$count"
+        val guardKey = "spin_${banner.id}"
         if (!spinGuard.tryAcquire(guardKey)) return
         spinInFlight = true
+        setStatus("Girando ruleta...")
+
+        val activeBannerId = banner.id
+        val snapshotPool = remainingPool.toList()
+        val snapshotExcluded = (confirmedExcluded + wonPrizeIds).toList()
+
         if (onSpinRoyale != null) {
-            onSpinRoyale(banner.id, count, confirmedExcluded.toList()) { res ->
-                spinGuard.release(guardKey)
-                spinInFlight = false
-                if (res != null) {
-                    wonPrizeIds = wonPrizeIds + res.prizeIds
-                    lastResultText = res.summary
-                } else {
-                    lastResultText = "Giro no disponible en este momento."
+            onSpinRoyale(activeBannerId, count, snapshotExcluded) { res ->
+                scope.launch {
+                    if (res != null && res.prizeIds.isNotEmpty()) {
+                        val targetId = res.prizeIds.last()
+                        runWheelHighlightAnimation(snapshotPool.map { it.id }, targetId) { activeId ->
+                            highlightedPrizeId = activeId
+                        }
+                        val updated = wonByBanner[activeBannerId].orEmpty() + res.prizeIds
+                        wonByBanner = wonByBanner + (activeBannerId to updated)
+                        statusByBanner = statusByBanner + (activeBannerId to res.summary)
+                        highlightedPrizeId = targetId
+                    } else {
+                        statusByBanner = statusByBanner + (activeBannerId to (res?.summary ?: "No se pudieron descontar las gemas. Verifica tu saldo."))
+                        highlightedPrizeId = null
+                    }
+                    spinInFlight = false
+                    spinGuard.release(guardKey)
                 }
             }
         } else {
-            val drawCount = count.coerceAtMost(remainingPool.size)
-            val drawn = remainingPool.shuffled(Random(System.currentTimeMillis())).take(drawCount)
-            wonPrizeIds = wonPrizeIds + drawn.map { it.id }
-            lastResultText = "¡Obtenido: ${drawn.joinToString(", ") { it.label }}!"
-            spinInFlight = false
-            spinGuard.release(guardKey)
+            scope.launch {
+                val drawCount = count.coerceAtMost(snapshotPool.size)
+                val drawn = snapshotPool.shuffled(Random(System.nanoTime())).take(drawCount)
+                val targetId = drawn.last().id
+                runWheelHighlightAnimation(snapshotPool.map { it.id }, targetId) { activeId ->
+                    highlightedPrizeId = activeId
+                }
+                val updated = wonByBanner[activeBannerId].orEmpty() + drawn.map { it.id }
+                wonByBanner = wonByBanner + (activeBannerId to updated)
+                val summary = if (drawn.size == 1) {
+                    "¡Ganaste: ${drawn.first().label}!"
+                } else {
+                    "¡Ganaste (${drawn.size}): ${drawn.joinToString(", ") { it.label }}!"
+                }
+                statusByBanner = statusByBanner + (activeBannerId to summary)
+                highlightedPrizeId = targetId
+                spinInFlight = false
+                spinGuard.release(guardKey)
+            }
         }
     }
 
@@ -287,7 +348,7 @@ fun LuckRoyaleView(
         // === Selector lateral de banners ===
         Column(
             modifier = Modifier
-                .width(146.dp)
+                .width(142.dp)
                 .fillMaxHeight()
                 .clip(RoundedCornerShape(8.dp))
                 .background(MatteSurfaceDark)
@@ -315,7 +376,10 @@ fun LuckRoyaleView(
                             .clip(RoundedCornerShape(6.dp))
                             .background(if (active) MatteSurfaceSolid else VoidBlack.copy(alpha = 0.55f))
                             .border(1.dp, if (active) AccentPurpleA855 else MatteBorderSubtle, RoundedCornerShape(6.dp))
-                            .clickable { selectedBannerId = b.id },
+                            .clickable(enabled = !spinInFlight) {
+                                selectedBannerId = b.id
+                                highlightedPrizeId = null
+                            },
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Box(
@@ -328,15 +392,28 @@ fun LuckRoyaleView(
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
                             verticalArrangement = Arrangement.spacedBy(2.dp)
                         ) {
-                            Text(b.title, fontSize = 9.5.sp, fontWeight = FontWeight.Bold, color = if (active) TextPrimary else TextSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text(b.subtitle, fontSize = 7.5.sp, color = TextSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(
+                                b.title,
+                                fontSize = 9.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (active) TextPrimary else TextSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                b.subtitle,
+                                fontSize = 7.5.sp,
+                                color = TextSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
                     }
                 }
             }
         }
 
-        // === Tablero central de premios sin repetir (eliminar 2 ítems + CONFIRMAR) ===
+        // === Tablero central de premios sin repetir (eliminar 2 ítems + CONFIRMAR + animación de giro) ===
         Column(
             modifier = Modifier
                 .weight(1f)
@@ -345,49 +422,95 @@ fun LuckRoyaleView(
                 .background(MatteSurfaceDark)
                 .border(1.dp, MatteBorderSubtle, RoundedCornerShape(8.dp))
                 .padding(10.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+            verticalArrangement = Arrangement.spacedBy(7.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column {
-                    Text(banner.title, fontSize = 12.sp, fontWeight = FontWeight.Black, color = TextPrimary)
+                Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                    Text(banner.title, fontSize = 12.sp, fontWeight = FontWeight.Black, color = TextPrimary, maxLines = 1)
                     Text(
                         text = when {
-                            !exclusionsLocked -> "Toca 2 premios para eliminar (${excludedDraft.size}/2)"
-                            !lastResultText.isNullOrBlank() -> lastResultText!!
-                            else -> "Premios restantes: ${remainingPool.size}/${banner.prizes.size - confirmedExcluded.size} · Sin repetir"
+                            spinInFlight -> "Girando ruleta..."
+                            !statusText.isNullOrBlank() -> statusText
+                            !exclusionsLocked -> "Paso 1: toca 2 premios para eliminar (${excludedDraft.size}/2)"
+                            remainingPool.isEmpty() -> "Tablero completado · Sin premios restantes"
+                            else -> "Paso 2: gira · ${remainingPool.size}/${(banner.prizes.size - confirmedExcluded.size).coerceAtLeast(1)} sin repetir"
                         },
-                        fontSize = 9.sp,
-                        color = if (!lastResultText.isNullOrBlank()) HoloGreen else AccentPurpleA855,
-                        maxLines = 1,
+                        fontSize = 8.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = when {
+                            spinInFlight -> CtaYellowClean
+                            !statusText.isNullOrBlank() && "Ganaste" in statusText -> HoloGreen
+                            !exclusionsLocked -> AccentPurpleA855
+                            else -> TextSecondary
+                        },
+                        maxLines = 2,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
 
-                if (!exclusionsLocked) {
-                    Box(
-                        modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .clip(RoundedCornerShape(5.dp))
-                            .background(if (excludedDraft.size == 2) CtaYellowClean else MatteSurfaceSolid)
-                            .border(1.dp, if (excludedDraft.size == 2) CtaYellowClean else MatteBorderSubtle, RoundedCornerShape(5.dp))
-                            .clickable(enabled = excludedDraft.size == 2) {
-                                confirmedExcluded = excludedDraft
-                                lastResultText = "2 ítems eliminados. ¡Listo para girar!"
-                            }
-                            .padding(horizontal = 10.dp, vertical = 6.dp)
-                            .testTag("royale_confirm_exclusions_btn"),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            "CONFIRMAR",
-                            fontSize = 9.5.sp,
-                            fontWeight = FontWeight.Black,
-                            color = if (excludedDraft.size == 2) VoidBlack else TextSecondary
-                        )
+                when {
+                    remainingPool.isEmpty() && banner.prizes.isNotEmpty() -> {
+                        Row(
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .clip(RoundedCornerShape(5.dp))
+                                .background(CtaYellowClean)
+                                .clickable(enabled = !spinInFlight) { resetBannerBoard() }
+                                .padding(horizontal = 9.dp, vertical = 6.dp)
+                                .testTag("royale_reset_btn"),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(Icons.Default.Refresh, contentDescription = "Reiniciar ruleta", tint = VoidBlack, modifier = Modifier.size(13.dp))
+                            Text("REINICIAR", fontSize = 9.sp, fontWeight = FontWeight.Black, color = VoidBlack)
+                        }
+                    }
+
+                    !exclusionsLocked -> {
+                        Box(
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .clip(RoundedCornerShape(5.dp))
+                                .background(if (excludedDraft.size == 2) CtaYellowClean else MatteSurfaceSolid)
+                                .border(1.dp, if (excludedDraft.size == 2) CtaYellowClean else MatteBorderSubtle, RoundedCornerShape(5.dp))
+                                .clickable(enabled = excludedDraft.size == 2 && !spinInFlight) {
+                                    confirmedExcludedByBanner = confirmedExcludedByBanner + (banner.id to excludedDraft)
+                                    setStatus("2 ítems eliminados. ¡Pulsa 1 GIRO o 5 GIROS!")
+                                }
+                                .padding(horizontal = 10.dp, vertical = 6.dp)
+                                .testTag("royale_confirm_exclusions_btn"),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                "CONFIRMAR",
+                                fontSize = 9.5.sp,
+                                fontWeight = FontWeight.Black,
+                                color = if (excludedDraft.size == 2) VoidBlack else TextSecondary
+                            )
+                        }
+                    }
+
+                    banner.supportsExclusion && wonPrizeIds.isEmpty() -> {
+                        Box(
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .clip(RoundedCornerShape(5.dp))
+                                .background(MatteSurfaceSolid)
+                                .border(1.dp, MatteBorderSubtle, RoundedCornerShape(5.dp))
+                                .clickable(enabled = !spinInFlight) {
+                                    confirmedExcludedByBanner = confirmedExcludedByBanner - banner.id
+                                    setStatus("Elige nuevamente 2 premios para eliminar.")
+                                }
+                                .padding(horizontal = 8.dp, vertical = 6.dp)
+                                .testTag("royale_edit_exclusions_btn"),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text("CAMBIAR", fontSize = 8.5.sp, fontWeight = FontWeight.Bold, color = TextSecondary)
+                        }
                     }
                 }
             }
@@ -407,40 +530,55 @@ fun LuckRoyaleView(
                     items(banner.prizes, key = { it.id }) { prize ->
                         val isExcluded = prize.id in confirmedExcluded || (!exclusionsLocked && prize.id in excludedDraft)
                         val isWon = prize.id in wonPrizeIds
-                        val canToggleExclude = !exclusionsLocked && !prize.isGrandPrize && !isWon
+                        val isHighlighted = prize.id == highlightedPrizeId
+                        val canToggleExclude = !spinInFlight && !exclusionsLocked && !prize.isGrandPrize && !isWon
+
+                        val borderCol by animateColorAsState(
+                            targetValue = when {
+                                isHighlighted -> CtaYellowClean
+                                isWon -> HoloGreen
+                                isExcluded -> Color(0xFFEF4444)
+                                prize.isGrandPrize -> CtaYellowClean.copy(alpha = 0.8f)
+                                else -> MatteBorderSubtle
+                            },
+                            animationSpec = tween(durationMillis = 120),
+                            label = "prize_border"
+                        )
+                        val cellScale by animateFloatAsState(
+                            targetValue = if (isHighlighted) 1.045f else 1f,
+                            animationSpec = tween(durationMillis = 110),
+                            label = "prize_scale"
+                        )
 
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(86.dp)
+                                .height(74.dp)
+                                .graphicsLayer {
+                                    scaleX = cellScale
+                                    scaleY = cellScale
+                                }
                                 .clip(RoundedCornerShape(7.dp))
                                 .background(
                                     when {
+                                        isHighlighted -> Color(0xFF2B2412)
                                         isWon -> Color(0xFF0E1D15)
                                         isExcluded -> Color(0xFF1F1218)
-                                        prize.isGrandPrize -> Color(0xFF1F1A12)
+                                        prize.isGrandPrize -> Color(0xFF1E1912)
                                         else -> MatteSurfaceSolid
                                     }
                                 )
-                                .border(
-                                    1.dp,
-                                    when {
-                                        isWon -> HoloGreen
-                                        isExcluded -> Color(0xFFEF4444)
-                                        prize.isGrandPrize -> CtaYellowClean
-                                        else -> MatteBorderSubtle
-                                    },
-                                    RoundedCornerShape(7.dp)
-                                )
-                                .alpha(if (isExcluded) 0.58f else 1f)
+                                .border(if (isHighlighted) 2.dp else 1.dp, borderCol, RoundedCornerShape(7.dp))
+                                .alpha(if (isExcluded) 0.56f else 1f)
                                 .clickable(enabled = canToggleExclude) {
-                                    excludedDraft = if (prize.id in excludedDraft) {
+                                    val next = if (prize.id in excludedDraft) {
                                         excludedDraft - prize.id
                                     } else if (excludedDraft.size < 2) {
                                         excludedDraft + prize.id
                                     } else {
                                         excludedDraft
                                     }
+                                    excludedDraftByBanner = excludedDraftByBanner + (banner.id to next)
                                 }
                                 .padding(6.dp)
                                 .testTag("royale_prize_${prize.id}"),
@@ -452,7 +590,7 @@ fun LuckRoyaleView(
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Text(prize.rarityLabel, fontSize = 6.5.sp, fontWeight = FontWeight.Bold, color = Color(prize.rarityColorHex))
+                                Text(prize.rarityLabel, fontSize = 6.5.sp, fontWeight = FontWeight.Bold, color = Color(prize.rarityColorHex), maxLines = 1)
                                 when {
                                     isWon -> Icon(Icons.Default.CheckCircle, contentDescription = "Obtenido", tint = HoloGreen, modifier = Modifier.size(12.dp))
                                     isExcluded -> Icon(Icons.Default.Block, contentDescription = "Eliminado", tint = Color(0xFFEF4444), modifier = Modifier.size(12.dp))
@@ -460,7 +598,7 @@ fun LuckRoyaleView(
                             }
                             Text(
                                 text = prize.label,
-                                fontSize = 9.sp,
+                                fontSize = 8.5.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = TextPrimary,
                                 maxLines = 2,
@@ -469,20 +607,23 @@ fun LuckRoyaleView(
                             )
                             Text(
                                 text = when {
+                                    isHighlighted && spinInFlight -> "●"
                                     isWon -> "OBTENIDO"
                                     isExcluded -> "ELIMINADO"
                                     prize.isGrandPrize -> "PREMIO MAYOR"
                                     canToggleExclude -> "TOCA ELIMINAR"
                                     else -> "DISPONIBLE"
                                 },
-                                fontSize = 6.5.sp,
+                                fontSize = 6.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 color = when {
+                                    isHighlighted -> CtaYellowClean
                                     isWon -> HoloGreen
                                     isExcluded -> Color(0xFFEF4444)
                                     prize.isGrandPrize -> CtaYellowClean
                                     else -> TextSecondary
-                                }
+                                },
+                                maxLines = 1
                             )
                         }
                     }
@@ -493,18 +634,18 @@ fun LuckRoyaleView(
         // === Panel derecho: premio destacado, atributos y botones 1 GIRO / 5 GIROS ===
         Column(
             modifier = Modifier
-                .width(214.dp)
+                .width(210.dp)
                 .fillMaxHeight()
                 .clip(RoundedCornerShape(8.dp))
                 .background(MatteSurfaceDark)
                 .border(1.dp, MatteBorderSubtle, RoundedCornerShape(8.dp))
-                .padding(10.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+                .padding(9.dp),
+            verticalArrangement = Arrangement.spacedBy(7.dp)
         ) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(82.dp)
+                    .height(74.dp)
                     .clip(RoundedCornerShape(7.dp))
                     .border(1.dp, AccentPurple9333, RoundedCornerShape(7.dp))
             ) {
@@ -521,16 +662,16 @@ fun LuckRoyaleView(
                 )
                 Text(
                     text = banner.featuredName,
-                    fontSize = 10.sp,
+                    fontSize = 9.5.sp,
                     fontWeight = FontWeight.Black,
                     color = TextPrimary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.align(Alignment.BottomStart).padding(7.dp)
+                    modifier = Modifier.align(Alignment.BottomStart).padding(6.dp)
                 )
             }
 
-            // Tabla de atributos del premio destacado
+            // Tabla scrollable de atributos del premio destacado
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -538,15 +679,16 @@ fun LuckRoyaleView(
                     .clip(RoundedCornerShape(6.dp))
                     .background(MatteSurfaceSolid)
                     .border(1.dp, MatteBorderSubtle, RoundedCornerShape(6.dp))
-                    .padding(8.dp),
+                    .padding(7.dp)
+                    .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(5.dp)
             ) {
-                Text("ATRIBUTOS", fontSize = 8.5.sp, fontWeight = FontWeight.Bold, color = AccentPurpleA855)
+                Text("ATRIBUTOS", fontSize = 8.sp, fontWeight = FontWeight.Bold, color = AccentPurpleA855)
                 banner.attributes.forEach { attr ->
                     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            Text(attr.label, fontSize = 8.sp, color = TextSecondary)
-                            Text("${attr.value}", fontSize = 8.sp, fontWeight = FontWeight.Bold, color = TextPrimary)
+                            Text(attr.label, fontSize = 7.5.sp, color = TextSecondary)
+                            Text("${attr.value}", fontSize = 7.5.sp, fontWeight = FontWeight.Bold, color = TextPrimary)
                         }
                         LinearProgressIndicator(
                             progress = { (attr.value / 100f).coerceIn(0f, 1f) },
@@ -572,7 +714,7 @@ fun LuckRoyaleView(
                     modifier = Modifier
                         .weight(1f)
                         .height(48.dp)
-                        .border(1.dp, AccentPurpleA855, RoundedCornerShape(6.dp))
+                        .border(1.dp, if (exclusionsLocked) AccentPurpleA855 else MatteBorderSubtle, RoundedCornerShape(6.dp))
                         .testTag("royale_spin_1_btn")
                 ) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -588,7 +730,10 @@ fun LuckRoyaleView(
                     onClick = { triggerSpin(5) },
                     enabled = !spinInFlight && remainingPool.isNotEmpty(),
                     shape = RoundedCornerShape(6.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = CtaYellowClean, contentColor = VoidBlack),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = if (exclusionsLocked) CtaYellowClean else MatteSurfaceSolid,
+                        contentColor = if (exclusionsLocked) VoidBlack else TextSecondary
+                    ),
                     contentPadding = PaddingValues(horizontal = 4.dp, vertical = 6.dp),
                     modifier = Modifier
                         .weight(1f)
@@ -598,13 +743,47 @@ fun LuckRoyaleView(
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         Text("5 GIROS", fontSize = 9.5.sp, fontWeight = FontWeight.Black)
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Icon(Icons.Default.Diamond, contentDescription = null, tint = VoidBlack, modifier = Modifier.size(10.dp))
+                            Icon(
+                                Icons.Default.Diamond,
+                                contentDescription = null,
+                                tint = if (exclusionsLocked) VoidBlack else TextSecondary,
+                                modifier = Modifier.size(10.dp)
+                            )
                             Text("${banner.fiveSpinCostDiamonds}", fontSize = 8.5.sp, fontWeight = FontWeight.Bold)
                         }
                     }
                 }
             }
         }
+    }
+}
+
+private suspend fun runWheelHighlightAnimation(
+    poolIds: List<String>,
+    targetId: String,
+    onHighlight: (String?) -> Unit
+) {
+    if (poolIds.isEmpty()) return
+    if (poolIds.size == 1) {
+        onHighlight(poolIds.first())
+        delay(220)
+        return
+    }
+    val totalSteps = (poolIds.size * 2 + 4).coerceIn(10, 18)
+    val startIdx = poolIds.indexOf(targetId).let { if (it < 0) 0 else it }
+    for (step in 0 until totalSteps) {
+        val id = if (step == totalSteps - 1) {
+            targetId
+        } else {
+            poolIds[(startIdx + step) % poolIds.size]
+        }
+        onHighlight(id)
+        val delayMs = when {
+            step > totalSteps - 3 -> 195L
+            step > totalSteps - 6 -> 125L
+            else -> 62L
+        }
+        delay(delayMs)
     }
 }
 
@@ -625,7 +804,7 @@ fun LuckRoyaleOverlayModal(
         modifier = Modifier
             .fillMaxSize()
             .zIndex(50f)
-            .background(VoidBlack.copy(alpha = 0.9f))
+            .background(Color(0xFF0A0812))
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
@@ -694,4 +873,3 @@ fun LuckRoyaleOverlayModal(
         }
     }
 }
-

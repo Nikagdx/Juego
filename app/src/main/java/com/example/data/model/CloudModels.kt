@@ -84,7 +84,7 @@ data class UserProfile(
     val rankTierEnum: RankTier get() = RankTier.fromPoints(rankPoints)
     val duelRankTierEnum: RankTier get() = RankTier.fromPoints(duelRankPoints)
     val effectiveLevel: Int get() = (1 + (xp / 300) + (kills / 5) + (wins * 2)).toInt().coerceAtLeast(level.toInt())
-    val battlePassLevel: Int get() = (1 + (battlePassXp / 250)).toInt().coerceIn(1, 20)
+    val battlePassLevel: Int get() = (1 + (battlePassXp / 1500)).toInt().coerceIn(1, 50)
     val winRatePct: Int get() = if (matchesPlayed <= 0L) 0 else ((wins.toFloat() / matchesPlayed.toFloat()) * 100f).toInt().coerceIn(0, 100)
     val kdrFormatted: String get() = String.format("%.2f", if (matchesPlayed <= wins) kills.toFloat() else (kills.toFloat() / (matchesPlayed - wins).coerceAtLeast(1L)))
 

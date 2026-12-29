@@ -661,6 +661,7 @@ fun ArmoryScreen(
                 items(GameCatalog.weapons) { w ->
                     val isFocused = w.id == focusedId
                     val isEquipped = w.id == equippedWeaponId
+                    val iconRes = weaponSilhouetteIcon(w.category)
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -668,18 +669,42 @@ fun ArmoryScreen(
                             .fillMaxWidth()
                             .minimumInteractiveComponentSize()
                             .clip(CutCornerShape(topStart = 8.dp, bottomEnd = 8.dp))
-                            .background(if (isFocused) ElectricViolet.copy(alpha = 0.25f) else PanelGlass)
-                            .border(1.dp, if (isFocused) Color(w.accentColor) else TextSecondary.copy(alpha = 0.35f), CutCornerShape(topStart = 8.dp, bottomEnd = 8.dp))
+                            .background(if (isFocused) MatteSurfaceSolid else MatteSurfaceDark)
+                            .border(1.dp, if (isFocused) AccentPurpleA855 else MatteBorderSubtle, CutCornerShape(topStart = 8.dp, bottomEnd = 8.dp))
                             .clickable { focusedId = w.id }
-                            .padding(horizontal = 10.dp, vertical = 9.dp)
+                            .padding(horizontal = 9.dp, vertical = 7.dp)
                             .testTag("weapon_item_${w.id}")
                     ) {
-                        Column {
-                            Text(w.name, style = MaterialTheme.typography.labelLarge.copy(fontSize = 11.sp), color = TextPrimary)
-                            Text(w.category.label, style = MaterialTheme.typography.labelSmall, color = Color(w.accentColor))
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .width(42.dp)
+                                    .height(28.dp)
+                                    .clip(RoundedCornerShape(4.dp))
+                                    .background(VoidBlack.copy(alpha = 0.65f))
+                                    .border(0.5.dp, if (isFocused) Color(w.accentColor).copy(alpha = 0.6f) else MatteBorderSubtle, RoundedCornerShape(4.dp)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Image(
+                                    painter = painterResource(id = iconRes),
+                                    contentDescription = w.name,
+                                    colorFilter = androidx.compose.ui.graphics.ColorFilter.tint(
+                                        if (isFocused) TextPrimary else Color(0xFFCBD5E1)
+                                    ),
+                                    modifier = Modifier.size(width = 34.dp, height = 22.dp)
+                                )
+                            }
+                            Column {
+                                Text(w.name, style = MaterialTheme.typography.labelLarge.copy(fontSize = 10.5.sp), color = TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(w.category.label, style = MaterialTheme.typography.labelSmall.copy(fontSize = 8.5.sp), color = if (isFocused) Color(w.accentColor) else TextSecondary, maxLines = 1)
+                            }
                         }
                         if (isEquipped) {
-                            Icon(Icons.Default.CheckCircle, contentDescription = "Equipada", tint = HoloGreen, modifier = Modifier.size(18.dp))
+                            Icon(Icons.Default.CheckCircle, contentDescription = "Equipada", tint = HoloGreen, modifier = Modifier.size(16.dp))
                         }
                     }
                 }
@@ -776,4 +801,15 @@ private fun StatBar(label: String, value: Int, max: Int, color: Color) {
             modifier = Modifier.fillMaxWidth().height(6.dp)
         )
     }
+}
+
+private fun weaponSilhouetteIcon(category: com.example.data.model.WeaponCategory): Int = when (category) {
+    com.example.data.model.WeaponCategory.PISTOL -> R.drawable.ic_weapon_pistol
+    com.example.data.model.WeaponCategory.SMG -> R.drawable.ic_weapon_smg
+    com.example.data.model.WeaponCategory.SHOTGUN -> R.drawable.ic_weapon_shotgun
+    com.example.data.model.WeaponCategory.ASSAULT_RIFLE -> R.drawable.ic_weapon_rifle
+    com.example.data.model.WeaponCategory.SNIPER -> R.drawable.ic_weapon_sniper
+    com.example.data.model.WeaponCategory.SPECIAL -> R.drawable.ic_weapon_railgun
+    com.example.data.model.WeaponCategory.MELEE -> R.drawable.ic_weapon_katana
+    com.example.data.model.WeaponCategory.GRENADE -> R.drawable.ic_weapon_grenade
 }

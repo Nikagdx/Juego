@@ -869,20 +869,21 @@ class CyberclubViewModel(
     }
 
     fun unlockBattlePassPremium(onDone: (String) -> Unit) {
+        val cost = 499L
         if (isGuest) {
             val cur = _guestProfile.value
             if (cur.battlePassPremium) { onDone("Ya tienes el Pase Premium."); return }
-            if (cur.diamonds < 180L) { onDone("Necesitas 180 diamantes."); return }
-            _guestProfile.update { it.copy(diamonds = it.diamonds - 180L, battlePassPremium = true) }
+            if (cur.diamonds < cost) { onDone("Necesitas $cost diamantes."); return }
+            _guestProfile.update { it.copy(diamonds = it.diamonds - cost, battlePassPremium = true) }
             audioEngine.playShopBuy()
-            onDone("¡Pase Premium desbloqueado (modo local)!")
+            onDone("¡Pase Premium desbloqueado (-$cost ◆, modo local)!")
             return
         }
         viewModelScope.launch {
-            val res = v3Repository.unlockBattlePassPremium(180L)
+            val res = v3Repository.unlockBattlePassPremium(cost)
             if (res.isSuccess) {
                 audioEngine.playShopBuy()
-                onDone("¡Pase de Batalla Premium desbloqueado!")
+                onDone("¡Pase de Batalla Premium desbloqueado (-$cost ◆)!")
             } else {
                 onDone(res.exceptionOrNull()?.message ?: "No se pudo desbloquear.")
             }
@@ -892,7 +893,8 @@ class CyberclubViewModel(
     fun claimBattlePassTier(tier: BattlePassTier, isPremium: Boolean, onDone: (String) -> Unit) {
         if (isGuest) {
             val p = _guestProfile.value
-            if (p.battlePassLevel < tier.level) { onDone("Alcanza nivel ${tier.level} del Pase."); return }
+            val effectivePassLevel = (1L + (p.battlePassXp / 1500L)).toInt().coerceIn(1, 50)
+            if (effectivePassLevel < tier.level) { onDone("Alcanza nivel ${tier.level} del Pase."); return }
             if (isPremium && !p.battlePassPremium) { onDone("Desbloquea el Pase Premium primero."); return }
             val claimed = if (isPremium) p.claimedPremiumTiers else p.claimedFreeTiers
             if (tier.level.toLong() in claimed) { onDone("Nivel ya reclamado."); return }
@@ -1072,6 +1074,154 @@ class CyberclubViewModel(
                 onDone("¡Comprado! ${item.name} ya está en tu inventario.")
             } else {
                 onDone(res.exceptionOrNull()?.message ?: "No se pudo completar la compra.")
+            }
+        }
+    }
+
+    fun giftShopItem(req: com.example.ui.screens.GiftItemRequest, onDone: (String) -> Unit) {
+        val payWithDiamonds = req.currency.equals("DIAMONDS", ignoreCase = true)
+        val cleanRecipient = req.recipientUid.trim()
+        if (cleanRecipient.isEmpty()) {
+            onDone("Ingresa un UID destino válido.")
+            return
+        }
+        if (req.cost <= 0L) {
+            onDone("Costo de regalo inválido.")
+            return
+        }
+        val itemName = shopItems.value.firstOrNull { it.id == req.itemId }?.name
+            ?: GameCatalog.defaultShopItems.firstOrNull { it.id == req.itemId }?.name
+            ?: req.itemId
+        if (isGuest) {
+            val cur = _guestProfile.value
+            val balance = if (payWithDiamonds) cur.diamonds else cur.coins
+            if (balance < req.cost) {
+                onDone("No tienes suficientes ${if (payWithDiamonds) "diamantes" else "monedas"}.")
+                return
+            }
+            _guestProfile.update {
+                if (payWithDiamonds) it.copy(diamonds = it.diamonds - req.cost)
+                else it.copy(coins = it.coins - req.cost)
+            }
+            audioEngine.playShopBuy()
+            val sym = if (payWithDiamonds) "◆" else "M"
+            onDone("¡Regalo enviado a $cleanRecipient: $itemName (-${req.cost} $sym)!")
+            return
+        }
+        viewModelScope.launch {
+            val res = v3Repository.giftShopItem(
+                itemName = itemName,
+                recipientUid = cleanRecipient,
+                cost = req.cost,
+                payWithDiamonds = payWithDiamonds
+            )
+            if (res.isSuccess) {
+                audioEngine.playShopBuy()
+                val sym = if (payWithDiamonds) "◆" else "M"
+                onDone("¡Regalo enviado a $cleanRecipient: $itemName (-${req.cost} $sym)!")
+            } else {
+                onDone(res.exceptionOrNull()?.message ?: "No se pudo enviar el regalo.")
+            }
+        }
+    }
+
+    fun spinLuckRoyale(
+        bannerId: String,
+        count: Int,
+        excludedIds: List<String>,
+        onDone: (com.example.ui.screens.RoyaleSpinResult?) -> Unit
+    ) {
+        val banner = com.example.ui.screens.DEFAULT_ROYALE_BANNERS.firstOrNull { it.id == bannerId }
+        if (banner == null) {
+            onDone(null)
+            return
+        }
+        val cost = if (count >= 5) banner.fiveSpinCostDiamonds else banner.spinCostDiamonds
+        val currentDiamonds = profile.value?.diamonds ?: 0L
+        if (currentDiamonds < cost) {
+            _statusBanner.value = "Necesitas $cost diamantes para girar."
+            onDone(null)
+            return
+        }
+        val excludedSet = excludedIds.toSet()
+        val candidatePool = banner.prizes.filter { it.id !in excludedSet }.toMutableList()
+        if (candidatePool.isEmpty()) {
+            onDone(null)
+            return
+        }
+
+        val drawCount = count.coerceAtMost(candidatePool.size)
+        val drawn = mutableListOf<com.example.ui.screens.RoyalePrize>()
+        val rng = kotlin.random.Random(System.nanoTime())
+        repeat(drawCount) {
+            if (candidatePool.isEmpty()) return@repeat
+            val weights = candidatePool.map { prize ->
+                when {
+                    prize.isGrandPrize || prize.rarityLabel.equals("MÍTICO", ignoreCase = true) -> 2
+                    prize.rarityLabel.equals("LEGENDARIO", ignoreCase = true) -> 4
+                    prize.rarityLabel.equals("ÉPICO", ignoreCase = true) -> 10
+                    prize.rarityLabel.equals("RARO", ignoreCase = true) -> 22
+                    else -> 55
+                }
+            }
+            val totalWeight = weights.sum()
+            var roll = rng.nextInt(totalWeight)
+            var pickedIdx = 0
+            for (i in candidatePool.indices) {
+                roll -= weights[i]
+                if (roll < 0) {
+                    pickedIdx = i
+                    break
+                }
+            }
+            drawn.add(candidatePool.removeAt(pickedIdx))
+        }
+
+        var bonusCoins = 0L
+        var bonusDiamonds = 0L
+        val coinRegex = Regex("""(\d+)\s*Monedas""", RegexOption.IGNORE_CASE)
+        val gemRegex = Regex("""(\d+)\s*Gemas""", RegexOption.IGNORE_CASE)
+        drawn.forEach { p ->
+            coinRegex.find(p.label)?.groupValues?.getOrNull(1)?.toLongOrNull()?.let { bonusCoins += it }
+            gemRegex.find(p.label)?.groupValues?.getOrNull(1)?.toLongOrNull()?.let { bonusDiamonds += it }
+        }
+
+        val summary = if (drawn.size == 1) {
+            "¡Ganaste: ${drawn.first().label}! (-$cost ◆)"
+        } else {
+            "¡Ganaste (${drawn.size}): ${drawn.joinToString(", ") { it.label }}! (-$cost ◆)"
+        }
+        val result = com.example.ui.screens.RoyaleSpinResult(
+            bannerId = bannerId,
+            prizeIds = drawn.map { it.id },
+            summary = summary
+        )
+
+        if (isGuest) {
+            _guestProfile.update { cur ->
+                cur.copy(
+                    diamonds = (cur.diamonds - cost + bonusDiamonds).coerceAtLeast(0L),
+                    coins = (cur.coins + bonusCoins).coerceAtLeast(0L)
+                )
+            }
+            audioEngine.playShopBuy()
+            onDone(result)
+            return
+        }
+
+        viewModelScope.launch {
+            val res = v3Repository.spendDiamondsForRoyale(
+                diamondCost = cost,
+                prizeSummary = "Luck Royale (${banner.title}): ${drawn.joinToString(", ") { it.label }}",
+                bonusCoins = bonusCoins,
+                bonusDiamonds = bonusDiamonds
+            )
+            if (res.isSuccess) {
+                audioEngine.playShopBuy()
+                onDone(result)
+            } else {
+                _statusBanner.value = res.exceptionOrNull()?.message ?: "No se pudo completar el giro."
+                onDone(null)
             }
         }
     }

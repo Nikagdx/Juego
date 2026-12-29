@@ -792,19 +792,19 @@ object GameCatalog {
                 20 -> "Skin Shade_Demon"
                 else -> "${15 + lvl * 3} Diamantes"
             },
-            premiumCoins = if (lvl in listOf(1, 5, 10, 15, 20)) 250L else 0L,
-            premiumDiamonds = if (lvl in listOf(1, 5, 10, 15, 20)) 0L else (15 + lvl * 3).toLong(),
+            premiumCoins = if (lvl in listOf(1, 5, 10, 15, 20)) 200L else 0L,
+            premiumDiamonds = if (lvl in listOf(10, 20, 30, 40, 50)) 20L else 0L,
             premiumSkinId = when (lvl) {
-                5 -> "lyra_archmage"
-                20 -> "shade_demon"
+                20 -> "lyra_archmage"
+                50 -> "shade_demon"
                 else -> null
             },
             premiumGliderId = when (lvl) {
-                1 -> "glider_violet"
-                15 -> "glider_gold"
+                10 -> "glider_violet"
+                35 -> "glider_gold"
                 else -> null
             },
-            premiumEmoteId = if (lvl == 10) "victory_blade" else null
+            premiumEmoteId = if (lvl == 15) "victory_blade" else null
         )
     }
 
@@ -812,25 +812,25 @@ object GameCatalog {
         get() = EvolutionCatalog.achievements60
 
     val defaultShopItems: List<ShopItem> = listOf(
-        ShopItem("shop_nova_valkyrie", "Nova_Valkyrie", "Valquiria cibernética 3D con armadura celeste y halo cian.", ShopCategory.SKIN.id, SkinRarity.LEGENDARY.name, "nova_valkyrie", "skin", 1400L, 95L, true, 0L),
-        ShopItem("shop_lyra_archmage", "Lyra_Archmage", "Archimaga astral 3D con corona y báculo.", ShopCategory.SKIN.id, SkinRarity.EPIC.name, "lyra_archmage", "skin", 1100L, 55L, true, 0L),
-        ShopItem("shop_shade_demon", "Shade_Demon", "Dama demonio 3D con cuernos carmesí y capa oscura.", ShopCategory.SKIN.id, SkinRarity.MYTHIC.name, "shade_demon", "skin", 0L, 190L, true, 10L),
-        ShopItem("shop_glider_gold", "Planeador Áureo", "Planeador legendario de descenso BR.", ShopCategory.GLIDER.id, SkinRarity.LEGENDARY.name, "glider_gold", "glider", 1000L, 45L, true, 0L),
-        ShopItem("shop_glider_flame", "Alas de Fénix", "Planeador mítico de fuego.", ShopCategory.GLIDER.id, SkinRarity.MYTHIC.name, "glider_flame", "glider", 0L, 110L, true, 10L),
-        ShopItem("shop_rail_nova", "QR-X Pulsar", "Arma especial de energía.", ShopCategory.WEAPON.id, SkinRarity.EPIC.name, "rail_nova", "weapon", 900L, 40L, true, 0L),
-        ShopItem("shop_pack_holo", "Mochila Holo-Wing", "Accesorio dorsal luminoso.", ShopCategory.BACKPACK.id, SkinRarity.RARE.name, "pack_holo", "backpack", 500L, 20L, true, 0L),
-        ShopItem("shop_emote_victory", "Pose Victoria", "Emote de celebración 3D.", ShopCategory.EMOTE.id, SkinRarity.RARE.name, "victory_blade", "emote", 400L, 15L, true, 0L),
-        ShopItem("shop_pet_drone", "Dron Holo-X", "Mascota orbital de reconocimiento con giroscopio.", ShopCategory.PET.id, SkinRarity.RARE.name, "pet_drone", "pet", 550L, 20L, true, 0L),
-        ShopItem("shop_pet_oni", "Oni Chibi", "Mascota espíritual mecha-oni con cuernos dorados.", ShopCategory.PET.id, SkinRarity.EPIC.name, "pet_oni", "pet", 950L, 45L, true, 0L),
-        ShopItem("shop_pet_wolf", "Lobo Cyber", "Centinela nocturno violeta eléctrico.", ShopCategory.PET.id, SkinRarity.LEGENDARY.name, "pet_wolf", "pet", 1450L, 85L, true, 0L)
+        ShopItem("shop_nova_valkyrie", "Nova_Valkyrie", "Valquiria cibernética 3D con armadura celeste y halo cian.", ShopCategory.SKIN.id, SkinRarity.LEGENDARY.name, "nova_valkyrie", "skin", 4500L, 390L, true, 0L),
+        ShopItem("shop_lyra_archmage", "Lyra_Archmage", "Archimaga astral 3D con corona y báculo.", ShopCategory.SKIN.id, SkinRarity.EPIC.name, "lyra_archmage", "skin", 3200L, 260L, true, 0L),
+        ShopItem("shop_shade_demon", "Shade_Demon", "Dama demonio 3D con cuernos carmesí y capa oscura.", ShopCategory.SKIN.id, SkinRarity.MYTHIC.name, "shade_demon", "skin", 0L, 590L, true, 0L),
+        ShopItem("shop_glider_gold", "Planeador Áureo", "Planeador legendario de descenso BR.", ShopCategory.GLIDER.id, SkinRarity.LEGENDARY.name, "glider_gold", "glider", 3000L, 220L, true, 0L),
+        ShopItem("shop_glider_flame", "Alas de Fénix", "Planeador mítico de fuego.", ShopCategory.GLIDER.id, SkinRarity.MYTHIC.name, "glider_flame", "glider", 0L, 420L, true, 0L),
+        ShopItem("shop_rail_nova", "QR-X Pulsar", "Arma especial de energía.", ShopCategory.WEAPON.id, SkinRarity.EPIC.name, "rail_nova", "weapon", 2600L, 180L, true, 0L),
+        ShopItem("shop_pack_holo", "Mochila Holo-Wing", "Accesorio dorsal luminoso.", ShopCategory.BACKPACK.id, SkinRarity.RARE.name, "pack_holo", "backpack", 1400L, 90L, true, 0L),
+        ShopItem("shop_emote_victory", "Pose Victoria", "Emote de celebración 3D.", ShopCategory.EMOTE.id, SkinRarity.RARE.name, "victory_blade", "emote", 1200L, 80L, true, 0L),
+        ShopItem("shop_pet_drone", "Dron Holo-X", "Mascota orbital de reconocimiento con giroscopio.", ShopCategory.PET.id, SkinRarity.RARE.name, "pet_drone", "pet", 1500L, 95L, true, 0L),
+        ShopItem("shop_pet_oni", "Oni Chibi", "Mascota espíritual mecha-oni con cuernos dorados.", ShopCategory.PET.id, SkinRarity.EPIC.name, "pet_oni", "pet", 2400L, 160L, true, 0L),
+        ShopItem("shop_pet_wolf", "Lobo Cyber", "Centinela nocturno violeta eléctrico.", ShopCategory.PET.id, SkinRarity.LEGENDARY.name, "pet_wolf", "pet", 3800L, 320L, true, 0L)
     )
 
     val defaultMissions: List<SeasonMission> = listOf(
-        SeasonMission("m_d1", "Despliegue Diario", "Completa 1 partida de Battle Royale.", 0, 1, 200L, 10L, true, xpReward = 200L),
-        SeasonMission("m_d2", "Puntería Precisa", "Logra 5 eliminaciones en combate.", 0, 5, 250L, 10L, true, xpReward = 220L),
-        SeasonMission("m_w1", "Dominio de Héroe", "Usa habilidades especiales 10 veces.", 0, 10, 500L, 20L, false, xpReward = 400L),
-        SeasonMission("m_w2", "Maestro del Botín", "Juega 3 mapas distintos.", 0, 3, 450L, 15L, false, xpReward = 350L),
-        SeasonMission("m_p1", "Pase Premium · Leyenda BR", "Gana 2 partidas Battle Royale.", 0, 2, 1200L, 80L, false, isPremiumPass = true, xpReward = 650L)
+        SeasonMission("m_d1", "Despliegue Diario", "Completa 1 partida de Battle Royale.", 0, 1, 150L, 5L, true, xpReward = 120L),
+        SeasonMission("m_d2", "Puntería Precisa", "Logra 5 eliminaciones en combate.", 0, 5, 180L, 5L, true, xpReward = 140L),
+        SeasonMission("m_w1", "Dominio de Héroe", "Usa habilidades especiales 10 veces.", 0, 10, 350L, 10L, false, xpReward = 220L),
+        SeasonMission("m_w2", "Maestro del Botín", "Juega 3 mapas distintos.", 0, 3, 300L, 10L, false, xpReward = 200L),
+        SeasonMission("m_p1", "Pase Premium · Leyenda BR", "Gana 2 partidas Battle Royale.", 0, 2, 700L, 25L, false, isPremiumPass = true, xpReward = 350L)
     )
 
     val offensiveWords: Set<String> = setOf(

@@ -666,7 +666,89 @@ class CyberclubV3Repository(private val db: FirebaseFirestore) {
         "+$coins monedas · +$diamonds diamantes"
     }
 
-    suspend fun unlockBattlePassPremium(diamondCost: Long = 180L): Result<Unit> = runCatchingV3 {
+    suspend fun spendDiamondsForRoyale(
+        diamondCost: Long,
+        prizeSummary: String,
+        bonusCoins: Long = 0L,
+        bonusDiamonds: Long = 0L
+    ): Result<Unit> = runCatchingV3 {
+        val uid = requireUid()
+        val userRef = db.collection("users").document(uid)
+        db.runTransaction { tx ->
+            val snap = tx.get(userRef)
+            val diamonds = snap.getLong("diamonds") ?: 0L
+            val coins = snap.getLong("coins") ?: 0L
+            if (diamonds < diamondCost) {
+                throw IllegalStateException("Necesitas $diamondCost diamantes.")
+            }
+            tx.update(
+                userRef,
+                mapOf(
+                    "diamonds" to (diamonds - diamondCost + bonusDiamonds).coerceAtLeast(0L),
+                    "coins" to (coins + bonusCoins).coerceAtLeast(0L),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
+            val txRef = userRef.collection("transactions").document()
+            tx.set(
+                txRef,
+                mapOf(
+                    "type" to "ROYALE_SPIN",
+                    "description" to prizeSummary.take(80),
+                    "coinsDelta" to bonusCoins,
+                    "diamondsDelta" to (bonusDiamonds - diamondCost),
+                    "createdAt" to FieldValue.serverTimestamp()
+                )
+            )
+        }.await()
+    }
+
+    suspend fun giftShopItem(
+        itemName: String,
+        recipientUid: String,
+        cost: Long,
+        payWithDiamonds: Boolean
+    ): Result<Unit> = runCatchingV3 {
+        val uid = requireUid()
+        val userRef = db.collection("users").document(uid)
+        db.runTransaction { tx ->
+            val snap = tx.get(userRef)
+            val coins = snap.getLong("coins") ?: 0L
+            val diamonds = snap.getLong("diamonds") ?: 0L
+            if (payWithDiamonds) {
+                if (diamonds < cost) throw IllegalStateException("No tienes suficientes diamantes ($cost).")
+                tx.update(
+                    userRef,
+                    mapOf(
+                        "diamonds" to (diamonds - cost),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+            } else {
+                if (coins < cost) throw IllegalStateException("No tienes suficientes monedas ($cost).")
+                tx.update(
+                    userRef,
+                    mapOf(
+                        "coins" to (coins - cost),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+            }
+            val txRef = userRef.collection("transactions").document()
+            tx.set(
+                txRef,
+                mapOf(
+                    "type" to "GIFT_SENT",
+                    "description" to "Regalo enviado a $recipientUid: $itemName".take(80),
+                    "coinsDelta" to if (payWithDiamonds) 0L else -cost,
+                    "diamondsDelta" to if (payWithDiamonds) -cost else 0L,
+                    "createdAt" to FieldValue.serverTimestamp()
+                )
+            )
+        }.await()
+    }
+
+    suspend fun unlockBattlePassPremium(diamondCost: Long = 499L): Result<Unit> = runCatchingV3 {
         val uid = requireUid()
         val userRef = db.collection("users").document(uid)
         db.runTransaction { tx ->
@@ -693,7 +775,7 @@ class CyberclubV3Repository(private val db: FirebaseFirestore) {
         db.runTransaction { tx ->
             val snap = tx.get(userRef)
             val bpXp = snap.getLong("battlePassXp") ?: 0L
-            val bpLvl = (1 + (bpXp / 250L)).toInt()
+            val bpLvl = (1 + (bpXp / 1500L)).toInt()
             if (bpLvl < tier.level) throw IllegalStateException("Alcanza nivel ${tier.level} del Pase.")
             if (isPremium && snap.getBoolean("battlePassPremium") != true) {
                 throw IllegalStateException("Desbloquea el Pase Premium primero.")

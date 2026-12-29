@@ -14,6 +14,7 @@ import com.example.data.model.PetDef
 import com.example.data.model.PetKind
 import com.example.data.model.PreviewAnimMode
 import com.example.data.model.SkinDef
+import com.example.data.model.WeaponCategory
 import com.example.data.model.WeaponDef
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -301,22 +302,22 @@ class Cyber3DRenderer(
     }
 
     private fun renderWeaponPreviewFrame() {
-        GLES20.glClearColor(0.03f, 0.05f, 0.12f, 1f)
+        GLES20.glClearColor(0.058f, 0.051f, 0.102f, 1f) // #0F0D1A matte studio backdrop
         GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT or GLES20.GL_DEPTH_BUFFER_BIT)
         val aspect = surfaceWidth.toFloat() / surfaceHeight.toFloat()
-        Matrix.perspectiveM(projMatrix, 0, 38f, aspect, 0.1f, 20f)
-        val camPos = Vec3(0f, 0.45f, 2.0f)
-        Matrix.setLookAtM(viewMatrix, 0, camPos.x, camPos.y, camPos.z, 0f, 0f, 0f, 0f, 1f, 0f)
+        Matrix.perspectiveM(projMatrix, 0, 36f, aspect, 0.1f, 20f)
+        val camPos = Vec3(0f, 0.34f, 1.85f)
+        Matrix.setLookAtM(viewMatrix, 0, camPos.x, camPos.y, camPos.z, 0f, -0.02f, 0f, 0f, 1f, 0f)
         Matrix.multiplyMM(vpMatrix, 0, projMatrix, 0, viewMatrix, 0)
-        use3DShader(camPos, 0xFF070C1E, 0.02f)
+        use3DShader(camPos, 0xFF0F0D1A, 0.015f)
         val wep = previewWeapon ?: return
-        drawMesh(ringMesh, 0f, -0.35f, 0f, previewTime * 0.5f, 0f, 0.95f, 0.03f, 0.95f, wep.accentColor, 0.85f, 0.6f, 0.58f)
+        drawMesh(ringMesh, 0f, -0.34f, 0f, previewTime * 0.35f, 0f, 0.92f, 0.022f, 0.92f, 0xFFA855F7, 0.38f, 0.4f, 0.42f)
         drawWeaponMesh(
-            pos = Vec3(0f, 0.05f, 0f),
-            yaw = previewTime * 0.65f + previewYawOffset,
-            pitch = sin(previewTime * 1.3f) * 0.08f,
+            pos = Vec3(0f, 0.03f, 0f),
+            yaw = previewTime * 0.55f + previewYawOffset,
+            pitch = sin(previewTime * 1.1f) * 0.05f,
             weapon = wep,
-            scale = 1.65f,
+            scale = 1.62f,
             muzzle = 0f
         )
     }
@@ -1520,17 +1521,191 @@ class Cyber3DRenderer(
 
     private fun drawWeaponMesh(pos: Vec3, yaw: Float, pitch: Float, weapon: WeaponDef, scale: Float, muzzle: Float) {
         val len = weapon.modelLength * scale
-        val bodyH = 0.13f * scale
-        val bodyW = 0.085f * scale
-        drawMesh(cubeMesh, pos.x, pos.y, pos.z, yaw, 0f, bodyW, bodyH, len, 0xFF1D263E, 0.12f, 0.85f, 1f, textures.cyberArmorTex)
-        drawMesh(capsuleMesh, pos.x, pos.y + bodyH * 0.42f, pos.z, yaw, 1.5708f, bodyW * 0.55f, len * 0.94f, bodyH * 0.45f, weapon.accentColor, 0.95f, 0.9f, 1f)
         val c = cos(yaw)
         val s = sin(yaw)
-        drawMesh(cubeMesh, pos.x - s * len * 0.18f, pos.y - bodyH * 0.85f, pos.z - c * len * 0.18f, yaw, 0f, bodyW * 0.65f, bodyH * 0.95f, bodyW * 1.1f, 0xFF0E1424, 0.05f, 0.6f, 1f)
+        // Local offset helper along weapon forward axis (-sin(yaw), 0, -cos(yaw)) and up (+Y)
+        fun part(
+            mesh: MeshBuffer,
+            fwd: Float,
+            up: Float,
+            sx: Float,
+            sy: Float,
+            sz: Float,
+            colorHex: Long,
+            emissive: Float = 0.04f,
+            specular: Float = 0.55f,
+            texId: Int = textures.whiteTex
+        ) {
+            drawMesh(
+                mesh,
+                pos.x - s * fwd,
+                pos.y + up,
+                pos.z - c * fwd,
+                yaw,
+                0f,
+                sx,
+                sy,
+                sz,
+                colorHex,
+                emissive,
+                specular,
+                1f,
+                texId
+            )
+        }
+
+        val gunmetal = 0xFF2B313B
+        val steel = 0xFF4F5968
+        val polymer = 0xFF14181F
+        val darkGrip = 0xFF1E232B
+        val woodStock = 0xFF6B452A
+        val accent = weapon.accentColor
+
+        when (weapon.category) {
+            WeaponCategory.PISTOL -> {
+                val u = scale * 0.12f
+                // Upper slide
+                part(cubeMesh, 0.15f * u, 0.35f * u, 0.48f * u, 0.56f * u, 3.0f * u, gunmetal, 0.06f, 0.72f, textures.cyberArmorTex)
+                // Lower frame + rail
+                part(cubeMesh, 0.12f * u, -0.05f * u, 0.42f * u, 0.36f * u, 2.75f * u, polymer, 0.03f, 0.45f)
+                // Grip
+                part(cubeMesh, -0.82f * u, -0.92f * u, 0.40f * u, 1.55f * u, 0.76f * u, darkGrip, 0.03f, 0.35f)
+                // Trigger guard
+                part(cubeMesh, 0.05f * u, -0.45f * u, 0.24f * u, 0.42f * u, 0.78f * u, polymer, 0.02f, 0.35f)
+                // Barrel tip & iron sights
+                part(cubeMesh, 1.72f * u, 0.38f * u, 0.24f * u, 0.24f * u, 0.42f * u, steel, 0.08f, 0.85f)
+                part(cubeMesh, -1.18f * u, 0.72f * u, 0.34f * u, 0.20f * u, 0.22f * u, steel, 0.08f, 0.8f)
+                part(cubeMesh, 1.42f * u, 0.70f * u, 0.16f * u, 0.18f * u, 0.18f * u, accent, 0.7f, 0.8f)
+                // Subtle side rail accent
+                part(cubeMesh, 0.75f * u, 0.14f * u, 0.52f * u, 0.08f * u, 1.35f * u, accent, 0.45f, 0.75f)
+            }
+
+            WeaponCategory.SMG -> {
+                val u = scale * 0.115f
+                // Compact boxy receiver
+                part(cubeMesh, 0.10f * u, 0.22f * u, 0.56f * u, 0.78f * u, 3.1f * u, gunmetal, 0.06f, 0.70f, textures.cyberArmorTex)
+                // Folding wire stock
+                part(cubeMesh, -2.15f * u, 0.34f * u, 0.16f * u, 0.14f * u, 1.65f * u, steel, 0.05f, 0.75f)
+                part(cubeMesh, -2.15f * u, -0.05f * u, 0.16f * u, 0.14f * u, 1.65f * u, steel, 0.05f, 0.75f)
+                part(cubeMesh, -2.92f * u, 0.14f * u, 0.24f * u, 0.72f * u, 0.20f * u, polymer, 0.03f, 0.4f)
+                // Barrel + perforated shroud
+                part(cubeMesh, 2.05f * u, 0.24f * u, 0.34f * u, 0.36f * u, 1.15f * u, steel, 0.08f, 0.82f)
+                part(cubeMesh, 2.85f * u, 0.24f * u, 0.20f * u, 0.20f * u, 0.90f * u, gunmetal, 0.08f, 0.85f)
+                // Pistol grip + long straight vertical magazine
+                part(cubeMesh, -0.95f * u, -0.78f * u, 0.38f * u, 1.35f * u, 0.56f * u, darkGrip, 0.03f, 0.35f)
+                part(cubeMesh, 0.75f * u, -1.12f * u, 0.30f * u, 1.98f * u, 0.48f * u, polymer, 0.04f, 0.50f)
+                // Top rail & accent sight strip
+                part(cubeMesh, 0.15f * u, 0.68f * u, 0.28f * u, 0.14f * u, 2.2f * u, steel, 0.08f, 0.80f)
+                part(cubeMesh, 0.15f * u, 0.79f * u, 0.16f * u, 0.08f * u, 1.6f * u, accent, 0.52f, 0.8f)
+            }
+
+            WeaponCategory.SHOTGUN -> {
+                val u = scale * 0.115f
+                // Heavy steel receiver
+                part(cubeMesh, -0.15f * u, 0.18f * u, 0.56f * u, 0.72f * u, 2.25f * u, gunmetal, 0.06f, 0.72f, textures.cyberArmorTex)
+                // Wood-accented tactical stock
+                part(cubeMesh, -2.15f * u, -0.05f * u, 0.44f * u, 0.74f * u, 2.1f * u, woodStock, 0.03f, 0.32f)
+                part(cubeMesh, -3.22f * u, -0.16f * u, 0.48f * u, 0.96f * u, 0.28f * u, polymer, 0.03f, 0.35f)
+                // Pistol grip under receiver
+                part(cubeMesh, -1.18f * u, -0.58f * u, 0.38f * u, 0.95f * u, 0.52f * u, darkGrip, 0.03f, 0.35f)
+                // Upper barrel + lower magazine tube
+                part(cubeMesh, 2.45f * u, 0.36f * u, 0.32f * u, 0.32f * u, 3.35f * u, steel, 0.08f, 0.84f)
+                part(cubeMesh, 2.15f * u, -0.02f * u, 0.26f * u, 0.26f * u, 2.75f * u, gunmetal, 0.06f, 0.75f)
+                // Ribbed pump forend
+                part(cubeMesh, 1.85f * u, -0.06f * u, 0.56f * u, 0.46f * u, 1.48f * u, polymer, 0.04f, 0.45f)
+                // Accent barrel ring & front sight bead
+                part(cubeMesh, 3.92f * u, 0.56f * u, 0.14f * u, 0.20f * u, 0.22f * u, accent, 0.65f, 0.8f)
+                part(cubeMesh, 0.0f, 0.59f * u, 0.26f * u, 0.10f * u, 1.5f * u, accent, 0.38f, 0.75f)
+            }
+
+            WeaponCategory.SNIPER -> {
+                val u = scale * 0.11f
+                // Skeletonized precision stock with cheek riser
+                part(cubeMesh, -2.55f * u, 0.04f * u, 0.40f * u, 0.26f * u, 2.35f * u, polymer, 0.03f, 0.45f)
+                part(cubeMesh, -2.65f * u, -0.42f * u, 0.36f * u, 0.24f * u, 2.15f * u, polymer, 0.03f, 0.45f)
+                part(cubeMesh, -3.72f * u, -0.18f * u, 0.44f * u, 1.02f * u, 0.32f * u, darkGrip, 0.03f, 0.35f)
+                part(cubeMesh, -2.45f * u, 0.26f * u, 0.38f * u, 0.24f * u, 0.92f * u, woodStock, 0.03f, 0.30f)
+                // Machined receiver & bolt handle
+                part(cubeMesh, -0.15f * u, 0.16f * u, 0.52f * u, 0.68f * u, 2.65f * u, gunmetal, 0.06f, 0.74f, textures.cyberArmorTex)
+                part(cubeMesh, -0.95f * u, -0.62f * u, 0.36f * u, 1.05f * u, 0.48f * u, darkGrip, 0.03f, 0.35f)
+                // Magazine
+                part(cubeMesh, 0.52f * u, -0.78f * u, 0.30f * u, 1.15f * u, 0.68f * u, polymer, 0.04f, 0.50f)
+                // Long slim handguard + fluted barrel + muzzle brake
+                part(cubeMesh, 2.25f * u, 0.20f * u, 0.42f * u, 0.44f * u, 2.25f * u, polymer, 0.04f, 0.45f)
+                part(cubeMesh, 4.15f * u, 0.22f * u, 0.20f * u, 0.20f * u, 2.35f * u, steel, 0.08f, 0.88f)
+                part(cubeMesh, 5.38f * u, 0.22f * u, 0.30f * u, 0.32f * u, 0.58f * u, gunmetal, 0.08f, 0.85f)
+                // Telescopic scope + dual mount rings + glowing lens trim
+                part(cubeMesh, -0.35f * u, 0.66f * u, 0.22f * u, 0.34f * u, 0.22f * u, steel, 0.08f, 0.8f)
+                part(cubeMesh, 0.65f * u, 0.66f * u, 0.22f * u, 0.34f * u, 0.22f * u, steel, 0.08f, 0.8f)
+                part(cubeMesh, 0.20f * u, 0.92f * u, 0.40f * u, 0.40f * u, 2.15f * u, gunmetal, 0.07f, 0.84f)
+                part(cubeMesh, 1.25f * u, 0.92f * u, 0.48f * u, 0.48f * u, 0.38f * u, steel, 0.09f, 0.88f)
+                part(cubeMesh, 1.46f * u, 0.92f * u, 0.34f * u, 0.34f * u, 0.08f * u, accent, 0.85f, 0.9f)
+            }
+
+            WeaponCategory.SPECIAL -> {
+                val u = scale * 0.115f
+                // Heavy bullpup launcher / electromagnetic railgun
+                part(cubeMesh, -0.85f * u, 0.10f * u, 0.72f * u, 0.95f * u, 2.95f * u, gunmetal, 0.08f, 0.78f, textures.cyberArmorTex)
+                part(cubeMesh, -2.55f * u, 0.05f * u, 0.58f * u, 0.92f * u, 0.48f * u, polymer, 0.03f, 0.4f)
+                // Dual parallel magnetic rails
+                part(cubeMesh, 1.95f * u, 0.42f * u, 0.38f * u, 0.26f * u, 3.05f * u, steel, 0.10f, 0.88f)
+                part(cubeMesh, 1.95f * u, -0.18f * u, 0.38f * u, 0.26f * u, 3.05f * u, steel, 0.10f, 0.88f)
+                // Glowing core rail channel
+                part(cubeMesh, 1.65f * u, 0.12f * u, 0.24f * u, 0.20f * u, 2.85f * u, accent, 0.90f, 0.92f)
+                // Rear grip + forward vertical grip
+                part(cubeMesh, -0.35f * u, -0.82f * u, 0.38f * u, 1.15f * u, 0.52f * u, darkGrip, 0.03f, 0.35f)
+                part(cubeMesh, 1.65f * u, -0.78f * u, 0.30f * u, 0.98f * u, 0.34f * u, polymer, 0.03f, 0.4f)
+                // Top optic unit
+                part(cubeMesh, -0.25f * u, 0.80f * u, 0.40f * u, 0.44f * u, 1.45f * u, polymer, 0.06f, 0.65f)
+            }
+
+            WeaponCategory.MELEE -> {
+                val u = scale * 0.12f
+                // Wrapped hilt (tsuka)
+                part(cubeMesh, -2.0f * u, -0.08f * u, 0.22f * u, 0.30f * u, 1.85f * u, polymer, 0.04f, 0.35f)
+                // Round guard (tsuba)
+                part(cubeMesh, -0.95f * u, -0.05f * u, 0.64f * u, 0.68f * u, 0.16f * u, gunmetal, 0.08f, 0.88f)
+                // Metallic blade spine + glowing cyber edge
+                part(cubeMesh, 1.85f * u, 0.02f * u, 0.10f * u, 0.34f * u, 5.45f * u, steel, 0.12f, 0.95f)
+                part(cubeMesh, 1.85f * u, -0.14f * u, 0.07f * u, 0.10f * u, 5.38f * u, accent, 0.85f, 0.95f)
+            }
+
+            WeaponCategory.GRENADE -> {
+                val u = scale * 0.16f
+                part(sphereMesh, 0f, -0.05f * u, 0.95f * u, 1.18f * u, 0.95f * u, gunmetal, 0.08f, 0.72f)
+                part(cubeMesh, 0f, 0.08f * u, 1.02f * u, 0.16f * u, 1.02f * u, accent, 0.80f, 0.9f)
+                part(cubeMesh, 0f, -0.26f * u, 1.02f * u, 0.16f * u, 1.02f * u, accent, 0.80f, 0.9f)
+                part(cubeMesh, 0f, 0.68f * u, 0.42f * u, 0.34f * u, 0.42f * u, steel, 0.1f, 0.85f)
+                part(cubeMesh, 0.32f * u, 0.56f * u, 0.14f * u, 0.62f * u, 0.16f * u, steel, 0.1f, 0.8f)
+            }
+
+            WeaponCategory.ASSAULT_RIFLE -> {
+                val u = scale * 0.115f
+                // Tactical buttstock + buffer tube
+                part(cubeMesh, -2.55f * u, 0.04f * u, 0.34f * u, 0.34f * u, 1.15f * u, steel, 0.06f, 0.78f)
+                part(cubeMesh, -3.25f * u, -0.08f * u, 0.44f * u, 1.02f * u, 1.15f * u, polymer, 0.03f, 0.42f)
+                // Upper & lower receiver
+                part(cubeMesh, -0.35f * u, 0.24f * u, 0.54f * u, 0.52f * u, 2.35f * u, gunmetal, 0.06f, 0.76f, textures.cyberArmorTex)
+                part(cubeMesh, -0.30f * u, -0.14f * u, 0.48f * u, 0.36f * u, 2.05f * u, darkGrip, 0.04f, 0.50f)
+                // Pistol grip + curved magazine
+                part(cubeMesh, -1.12f * u, -0.78f * u, 0.36f * u, 1.18f * u, 0.50f * u, darkGrip, 0.03f, 0.35f)
+                part(cubeMesh, 0.48f * u, -0.92f * u, 0.32f * u, 1.48f * u, 0.58f * u, polymer, 0.04f, 0.52f)
+                // Ribbed handguard + top rail + carry handle / optic
+                part(cubeMesh, 1.75f * u, 0.20f * u, 0.46f * u, 0.48f * u, 1.98f * u, polymer, 0.04f, 0.48f)
+                part(cubeMesh, -0.30f * u, 0.66f * u, 0.28f * u, 0.34f * u, 1.55f * u, gunmetal, 0.06f, 0.72f)
+                // Front triangle sight post + barrel + muzzle brake
+                part(cubeMesh, 2.95f * u, 0.56f * u, 0.16f * u, 0.52f * u, 0.24f * u, steel, 0.08f, 0.85f)
+                part(cubeMesh, 3.45f * u, 0.24f * u, 0.20f * u, 0.20f * u, 1.65f * u, steel, 0.08f, 0.88f)
+                part(cubeMesh, 4.35f * u, 0.24f * u, 0.26f * u, 0.28f * u, 0.42f * u, gunmetal, 0.08f, 0.85f)
+                // Crisp minimal tactical rail trim
+                part(cubeMesh, 1.72f * u, 0.46f * u, 0.22f * u, 0.07f * u, 1.62f * u, accent, 0.48f, 0.82f)
+            }
+        }
+
         if (muzzle > 0.2f) {
-            val fx = pos.x - s * (len * 0.58f)
-            val fz = pos.z - c * (len * 0.58f)
-            drawMesh(sphereMesh, fx, pos.y, fz, yaw, 0f, 0.24f * scale, 0.24f * scale, 0.28f * scale, 0xFFFFE57F, 1.0f, 0.4f, muzzle * 0.9f)
+            val fx = pos.x - s * (len * 0.60f)
+            val fz = pos.z - c * (len * 0.60f)
+            drawMesh(sphereMesh, fx, pos.y + 0.02f * scale, fz, yaw, 0f, 0.24f * scale, 0.24f * scale, 0.28f * scale, 0xFFFFE57F, 1.0f, 0.4f, muzzle * 0.9f)
         }
     }
 

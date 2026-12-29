@@ -444,7 +444,8 @@ private fun AuthenticatedGameHost(
                 onClaimPassReward = { level, track, onDone ->
                     val tier = com.example.ui.screens.buildBattlePassTierForLevel(level)
                     vm.claimBattlePassTier(tier, track == com.example.ui.screens.PassTrack.PREMIUM, onDone)
-                }
+                },
+                onSpinRoyale = vm::spinLuckRoyale
             )
             AppScreen.CHARACTERS -> CharacterSelectScreen(
                 equippedCharacterId = localCharacter,
@@ -496,6 +497,8 @@ private fun AuthenticatedGameHost(
                 friends = friends,
                 onBuy = vm::buyShopItem,
                 onBuyItem = vm::buyShopItem,
+                onGiftItem = vm::giftShopItem,
+                onSpinRoyale = vm::spinLuckRoyale,
                 onBack = vm::backToLobby
             )
             AppScreen.MAIL -> com.example.ui.screens.MailCodesScreen(
