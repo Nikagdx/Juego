@@ -1,0 +1,186 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated CYBERCLUB player profile with server-protected roles, badges, currencies, and equipped loadout.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID of the player." },
+        "displayName": { "type": "string", "description": "Player display name." },
+        "gamerTag": { "type": "string", "description": "Short unique handle." },
+        "playerCode": { "type": "string", "description": "Human-readable player ID code for search." },
+        "role": { "type": "string", "enum": ["OWNER", "ADMIN", "CREATOR", "VERIFIED", "PLAYER"] },
+        "badges": { "type": "array", "description": "Server-assigned badges: VERIFIED, CREATOR, VERIFIED_VIP, VERIFIED_ELITE." },
+        "coins": { "type": "integer", "description": "Test coins balance (staff-only mutations)." },
+        "diamonds": { "type": "integer", "description": "Test diamonds balance (staff-only mutations)." },
+        "selectedCharacterId": { "type": "string", "description": "Currently equipped character ID." },
+        "selectedWeaponId": { "type": "string", "description": "Currently equipped primary weapon ID." },
+        "ownedSkins": { "type": "array", "description": "Unlocked cosmetic skin IDs." },
+        "ownedEmotes": { "type": "array", "description": "Unlocked emote IDs." },
+        "suspended": { "type": "boolean", "description": "Whether account is suspended by staff." },
+        "kills": { "type": "integer" },
+        "wins": { "type": "integer" },
+        "matchesPlayed": { "type": "integer" },
+        "selectedPetId": { "type": "string" },
+        "ownedPets": { "type": "array" },
+        "selectedTitleId": { "type": "string" },
+        "unlockedTitles": { "type": "array" },
+        "selectedFrameId": { "type": "string" },
+        "unlockedFrames": { "type": "array" },
+        "showcaseSkins": { "type": "array" },
+        "duelRankPoints": { "type": "integer" },
+        "tournamentsWon": { "type": "integer" },
+        "weaponKillsMap": { "type": "object" },
+        "characterWinsMap": { "type": "object" },
+        "mapsPlayed": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp on creation." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp on update." }
+      },
+      "required": ["userId", "displayName", "gamerTag", "playerCode", "role", "badges", "coins", "diamonds", "selectedCharacterId", "selectedWeaponId", "ownedSkins", "ownedEmotes", "suspended", "kills", "wins", "matchesPlayed", "createdAt", "updatedAt"]
+    },
+    "PlayerDirectoryEntry": {
+      "title": "PlayerDirectoryEntry",
+      "description": "Non-PII staff-searchable player summary mirroring key profile stats.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "displayName": { "type": "string" },
+        "gamerTag": { "type": "string" },
+        "playerCode": { "type": "string" },
+        "role": { "type": "string", "enum": ["OWNER", "ADMIN", "CREATOR", "VERIFIED", "PLAYER"] },
+        "badges": { "type": "array" },
+        "suspended": { "type": "boolean" },
+        "kills": { "type": "integer" },
+        "wins": { "type": "integer" },
+        "matchesPlayed": { "type": "integer" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "displayName", "gamerTag", "playerCode", "role", "badges", "suspended", "kills", "wins", "matchesPlayed", "updatedAt"]
+    },
+    "MatchHistoryRecord": {
+      "title": "MatchHistoryRecord",
+      "description": "Immutable completed match summary recorded under the authenticated player.",
+      "type": "object",
+      "properties": {
+        "mode": { "type": "string" },
+        "mapId": { "type": "string" },
+        "victory": { "type": "boolean" },
+        "kills": { "type": "integer" },
+        "deaths": { "type": "integer" },
+        "damage": { "type": "integer" },
+        "accuracyPct": { "type": "integer" },
+        "roundsWon": { "type": "integer" },
+        "roundsLost": { "type": "integer" },
+        "durationSec": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["mode", "mapId", "victory", "kills", "deaths", "damage", "accuracyPct", "roundsWon", "roundsLost", "durationSec", "createdAt"]
+    },
+    "FriendEntry": {
+      "title": "FriendEntry",
+      "description": "Prepared friends list entry for future online multiplayer.",
+      "type": "object",
+      "properties": {
+        "friendUid": { "type": "string" },
+        "displayName": { "type": "string" },
+        "playerCode": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["friendUid", "displayName", "playerCode", "createdAt"]
+    },
+    "StaffRoleDoc": {
+      "title": "StaffRoleDoc",
+      "description": "Authoritative server-managed RBAC assignment.",
+      "type": "object",
+      "properties": {
+        "role": { "type": "string", "enum": ["OWNER", "ADMIN"] },
+        "assignedBy": { "type": "string" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["role", "assignedBy", "updatedAt"]
+    },
+    "RewardCode": {
+      "title": "RewardCode",
+      "description": "Owner/Admin-issued reward code granting coins, diamonds, skins, or emotes.",
+      "type": "object",
+      "properties": {
+        "code": { "type": "string" },
+        "coins": { "type": "integer" },
+        "diamonds": { "type": "integer" },
+        "skinId": { "type": "string" },
+        "emoteId": { "type": "string" },
+        "maxUses": { "type": "integer" },
+        "usedCount": { "type": "integer" },
+        "active": { "type": "boolean" },
+        "createdBy": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["code", "coins", "diamonds", "maxUses", "usedCount", "active", "createdBy", "createdAt"]
+    },
+    "GameEvent": {
+      "title": "GameEvent",
+      "description": "In-game cyberpunk lobby event banner managed by OWNER/ADMIN.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string" },
+        "subtitle": { "type": "string" },
+        "bannerColorHex": { "type": "string" },
+        "active": { "type": "boolean" },
+        "createdBy": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "subtitle", "bannerColorHex", "active", "createdBy", "createdAt", "updatedAt"]
+    },
+    "AdminAuditLog": {
+      "title": "AdminAuditLog",
+      "description": "Immutable administrative audit log tracking actor, target, action, and timestamp.",
+      "type": "object",
+      "properties": {
+        "actorUid": { "type": "string" },
+        "actorName": { "type": "string" },
+        "actorRole": { "type": "string" },
+        "action": { "type": "string" },
+        "targetUid": { "type": "string" },
+        "targetName": { "type": "string" },
+        "details": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["actorUid", "actorName", "actorRole", "action", "targetUid", "targetName", "details", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Player profiles with RBAC protection."
+    },
+    "/users/{userId}/matches/{matchId}": {
+      "schema": { "$ref": "#/entities/MatchHistoryRecord" },
+      "description": "Immutable match history records per player."
+    },
+    "/users/{userId}/friends/{friendUid}": {
+      "schema": { "$ref": "#/entities/FriendEntry" },
+      "description": "Friends list records per player."
+    },
+    "/player_directory/{playerUid}": {
+      "schema": { "$ref": "#/entities/PlayerDirectoryEntry" },
+      "description": "Non-PII staff-searchable player directory."
+    },
+    "/staff_roles/{roleUid}": {
+      "schema": { "$ref": "#/entities/StaffRoleDoc" },
+      "description": "Authoritative RBAC role assignments."
+    },
+    "/reward_codes/{codeId}": {
+      "schema": { "$ref": "#/entities/RewardCode" },
+      "description": "Admin-managed reward redemption codes."
+    },
+    "/events/{eventId}": {
+      "schema": { "$ref": "#/entities/GameEvent" },
+      "description": "Lobby event banners."
+    },
+    "/admin_audit_logs/{logId}": {
+      "schema": { "$ref": "#/entities/AdminAuditLog" },
+      "description": "Immutable audit trail for all administrative actions."
+    }
+  }
+}

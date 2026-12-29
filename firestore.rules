@@ -1,0 +1,475 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global safety net — default deny
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Global Helpers ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    // Immutable owner anchor: verified email OR permanent entry in owner_registry
+    function isBootstrappedOwner() {
+      return isSignedIn() &&
+        request.auth.token.email == 'itachigdx@gmail.com' &&
+        request.auth.token.email_verified == true;
+    }
+
+    function isPermanentOwner() {
+      return isBootstrappedOwner() || (
+        isSignedIn() &&
+        exists(/databases/$(database)/documents/owner_registry/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/owner_registry/$(request.auth.uid)).data.permanentOwner == true
+      );
+    }
+
+    function isOwner() {
+      return isPermanentOwner() || (
+        isSignedIn() &&
+        exists(/databases/$(database)/documents/staff_roles/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/staff_roles/$(request.auth.uid)).data.role == 'OWNER'
+      );
+    }
+
+    function isAdmin() {
+      return isOwner() || (
+        isSignedIn() &&
+        exists(/databases/$(database)/documents/staff_roles/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/staff_roles/$(request.auth.uid)).data.role in ['OWNER', 'ADMIN']
+      );
+    }
+
+    function targetIsPermanentOwner(uid) {
+      return exists(/databases/$(database)/documents/owner_registry/$(uid)) &&
+        get(/databases/$(database)/documents/owner_registry/$(uid)).data.permanentOwner == true;
+    }
+
+    function isValidRole(role) {
+      return role in ['OWNER', 'ADMIN', 'CREATOR', 'VERIFIED', 'PLAYER'];
+    }
+
+    function isValidBadges(badges) {
+      return badges is list &&
+        badges.size() <= 4 &&
+        badges.hasOnly(['VERIFIED', 'CREATOR', 'VERIFIED_VIP', 'VERIFIED_ELITE']);
+    }
+
+    function isValidStringList(items, maxLen) {
+      return items is list && items.size() <= maxLen;
+    }
+
+    function isTimestampBound(ts) {
+      return ts is timestamp && ts <= request.time;
+    }
+
+    // --- Validation Blueprints ---
+    function isValidUserProfile(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 32 &&
+        data.gamerTag is string && data.gamerTag.size() >= 2 && data.gamerTag.size() <= 24 &&
+        data.playerCode is string && data.playerCode.size() >= 4 && data.playerCode.size() <= 20 &&
+        isValidRole(data.role) &&
+        (!('displayRole' in data) || data.displayRole == '' || isValidRole(data.displayRole)) &&
+        (!('permanentOwner' in data) || data.permanentOwner is bool) &&
+        isValidBadges(data.badges) &&
+        data.coins is int && data.coins >= 0 && data.coins <= 99999999 &&
+        data.diamonds is int && data.diamonds >= 0 && data.diamonds <= 9999999 &&
+        data.selectedCharacterId is string && data.selectedCharacterId.size() >= 1 && data.selectedCharacterId.size() <= 32 &&
+        data.selectedWeaponId is string && data.selectedWeaponId.size() >= 1 && data.selectedWeaponId.size() <= 32 &&
+        (!('selectedSkinId' in data) || (data.selectedSkinId is string && data.selectedSkinId.size() <= 64)) &&
+        (!('selectedEmoteId' in data) || (data.selectedEmoteId is string && data.selectedEmoteId.size() <= 64)) &&
+        (!('selectedGliderId' in data) || (data.selectedGliderId is string && data.selectedGliderId.size() <= 64)) &&
+        (!('selectedBackpackId' in data) || (data.selectedBackpackId is string && data.selectedBackpackId.size() <= 64)) &&
+        (!('avatarBase64' in data) || data.avatarBase64 == null || (data.avatarBase64 is string && data.avatarBase64.size() <= 120000)) &&
+        isValidStringList(data.ownedSkins, 150) &&
+        isValidStringList(data.ownedEmotes, 100) &&
+        (!('ownedWeapons' in data) || isValidStringList(data.ownedWeapons, 60)) &&
+        (!('ownedAccessories' in data) || isValidStringList(data.ownedAccessories, 100)) &&
+        (!('ownedGliders' in data) || isValidStringList(data.ownedGliders, 50)) &&
+        (!('ownedBackpacks' in data) || isValidStringList(data.ownedBackpacks, 50)) &&
+        (!('ownedAttachments' in data) || isValidStringList(data.ownedAttachments, 60)) &&
+        (!('equippedAttachments' in data) || isValidStringList(data.equippedAttachments, 10)) &&
+        (!('unlockedCharacters' in data) || isValidStringList(data.unlockedCharacters, 32)) &&
+        (!('selectedPetId' in data) || (data.selectedPetId is string && data.selectedPetId.size() <= 64)) &&
+        (!('ownedPets' in data) || isValidStringList(data.ownedPets, 40)) &&
+        (!('selectedTitleId' in data) || (data.selectedTitleId is string && data.selectedTitleId.size() <= 64)) &&
+        (!('unlockedTitles' in data) || isValidStringList(data.unlockedTitles, 40)) &&
+        (!('selectedFrameId' in data) || (data.selectedFrameId is string && data.selectedFrameId.size() <= 64)) &&
+        (!('unlockedFrames' in data) || isValidStringList(data.unlockedFrames, 40)) &&
+        (!('showcaseSkins' in data) || isValidStringList(data.showcaseSkins, 6)) &&
+        (!('duelRankPoints' in data) || (data.duelRankPoints is int && data.duelRankPoints >= 0)) &&
+        (!('tournamentsWon' in data) || (data.tournamentsWon is int && data.tournamentsWon >= 0)) &&
+        (!('weaponKillsMap' in data) || (data.weaponKillsMap is map && data.weaponKillsMap.size() <= 40)) &&
+        (!('characterWinsMap' in data) || (data.characterWinsMap is map && data.characterWinsMap.size() <= 32)) &&
+        (!('mapsPlayed' in data) || isValidStringList(data.mapsPlayed, 20)) &&
+        data.suspended is bool &&
+        data.kills is int && data.kills >= 0 &&
+        data.wins is int && data.wins >= 0 &&
+        data.matchesPlayed is int && data.matchesPlayed >= 0 &&
+        data.createdAt is timestamp &&
+        isTimestampBound(data.updatedAt);
+    }
+
+    function isValidDirectoryEntry(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 32 &&
+        data.gamerTag is string && data.gamerTag.size() >= 2 && data.gamerTag.size() <= 24 &&
+        data.playerCode is string && data.playerCode.size() >= 4 && data.playerCode.size() <= 20 &&
+        isValidRole(data.role) &&
+        (!('displayRole' in data) || data.displayRole == '' || isValidRole(data.displayRole)) &&
+        (!('permanentOwner' in data) || data.permanentOwner is bool) &&
+        isValidBadges(data.badges) &&
+        (!('avatarBase64' in data) || data.avatarBase64 == null || (data.avatarBase64 is string && data.avatarBase64.size() <= 120000)) &&
+        data.suspended is bool &&
+        data.kills is int && data.kills >= 0 &&
+        data.wins is int && data.wins >= 0 &&
+        data.matchesPlayed is int && data.matchesPlayed >= 0 &&
+        isTimestampBound(data.updatedAt);
+    }
+
+    function isValidMatchRecord(data) {
+      return data.mode is string && data.mode.size() <= 32 &&
+        data.mapId is string && data.mapId.size() <= 32 &&
+        data.victory is bool &&
+        data.kills is int && data.kills >= 0 && data.kills <= 100 &&
+        data.deaths is int && data.deaths >= 0 && data.deaths <= 100 &&
+        data.damage is int && data.damage >= 0 && data.damage <= 50000 &&
+        data.accuracyPct is int && data.accuracyPct >= 0 && data.accuracyPct <= 100 &&
+        data.roundsWon is int && data.roundsWon >= 0 && data.roundsWon <= 10 &&
+        data.roundsLost is int && data.roundsLost >= 0 && data.roundsLost <= 10 &&
+        data.durationSec is int && data.durationSec >= 0 && data.durationSec <= 3600 &&
+        isTimestampBound(data.createdAt);
+    }
+
+    function isValidFriendEntry(data) {
+      return data.friendUid is string && data.friendUid.size() >= 1 && data.friendUid.size() <= 128 &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 32 &&
+        data.playerCode is string && data.playerCode.size() >= 4 && data.playerCode.size() <= 20 &&
+        (!('status' in data) || data.status in ['PENDING', 'ACCEPTED']) &&
+        isTimestampBound(data.createdAt);
+    }
+
+    function isValidStaffRole(data) {
+      return data.role in ['OWNER', 'ADMIN'] &&
+        data.assignedBy is string && data.assignedBy.size() >= 1 && data.assignedBy.size() <= 128 &&
+        isTimestampBound(data.updatedAt);
+    }
+
+    function isValidShopItem(data) {
+      return data.name is string && data.name.size() >= 2 && data.name.size() <= 48 &&
+        data.description is string && data.description.size() <= 160 &&
+        data.category is string && data.category.size() <= 24 &&
+        data.rarity is string && data.rarity.size() <= 24 &&
+        data.itemRefId is string && data.itemRefId.size() <= 64 &&
+        data.itemType in ['skin', 'weapon', 'emote', 'accessory', 'character', 'glider', 'backpack', 'pet', 'title', 'frame'] &&
+        data.coinPrice is int && data.coinPrice >= 0 && data.coinPrice <= 1000000 &&
+        data.diamondPrice is int && data.diamondPrice >= 0 && data.diamondPrice <= 100000 &&
+        data.discountPct is int && data.discountPct >= 0 && data.discountPct <= 90 &&
+        data.active is bool;
+    }
+
+    function isValidMailMessage(data) {
+      return data.title is string && data.title.size() >= 2 && data.title.size() <= 80 &&
+        data.body is string && data.body.size() <= 400 &&
+        data.senderName is string && data.senderName.size() <= 40 &&
+        data.coins is int && data.coins >= 0 && data.coins <= 1000000 &&
+        data.diamonds is int && data.diamonds >= 0 && data.diamonds <= 100000 &&
+        data.claimed is bool;
+    }
+
+    function isValidRewardCode(data) {
+      return data.code is string && data.code.size() >= 4 && data.code.size() <= 24 &&
+        data.coins is int && data.coins >= 0 && data.coins <= 1000000 &&
+        data.diamonds is int && data.diamonds >= 0 && data.diamonds <= 100000 &&
+        (!('name' in data) || (data.name is string && data.name.size() <= 48)) &&
+        (!('skinId' in data) || data.skinId == null || (data.skinId is string && data.skinId.size() <= 64)) &&
+        (!('emoteId' in data) || data.emoteId == null || (data.emoteId is string && data.emoteId.size() <= 64)) &&
+        (!('weaponId' in data) || data.weaponId == null || (data.weaponId is string && data.weaponId.size() <= 64)) &&
+        data.maxUses is int && data.maxUses >= 1 && data.maxUses <= 100000 &&
+        data.usedCount is int && data.usedCount >= 0 && data.usedCount <= data.maxUses &&
+        data.active is bool &&
+        data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 128 &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidEvent(data) {
+      return data.title is string && data.title.size() >= 2 && data.title.size() <= 60 &&
+        data.subtitle is string && data.subtitle.size() <= 120 &&
+        data.bannerColorHex is string && data.bannerColorHex.matches('^#[0-9A-Fa-f]{6}$') &&
+        data.active is bool &&
+        data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 128 &&
+        data.createdAt is timestamp &&
+        isTimestampBound(data.updatedAt);
+    }
+
+    function isValidAuditLog(data) {
+      return data.actorUid is string && data.actorUid == request.auth.uid &&
+        data.actorName is string && data.actorName.size() >= 1 && data.actorName.size() <= 40 &&
+        data.actorRole in ['OWNER', 'ADMIN'] &&
+        data.action is string && data.action.size() >= 2 && data.action.size() <= 48 &&
+        data.targetUid is string && data.targetUid.size() <= 128 &&
+        data.targetName is string && data.targetName.size() <= 48 &&
+        data.details is string && data.details.size() <= 300 &&
+        isTimestampBound(data.createdAt);
+    }
+
+    // --- Immutable Permanent Owner Registry ---
+    // Cannot be modified or deleted by anyone (not even admins or accidental role switches).
+    match /owner_registry/{ownerUid} {
+      allow get: if isSignedIn() && isValidId(ownerUid) && (request.auth.uid == ownerUid || isOwner());
+      allow list: if isOwner();
+      allow create: if isBootstrappedOwner() && request.auth.uid == ownerUid && incoming().permanentOwner == true;
+      allow update, delete: if false;
+    }
+
+    // --- Collections ---
+    match /staff_roles/{roleUid} {
+      allow get: if isSignedIn() && isValidId(roleUid) && (request.auth.uid == roleUid || isOwner());
+      allow list: if isOwner();
+      // Permanent OWNER entry can NEVER be downgraded below OWNER or deleted
+      allow create, update: if isOwner() && isValidId(roleUid) && isValidStaffRole(incoming()) &&
+        (!targetIsPermanentOwner(roleUid) || incoming().role == 'OWNER');
+      allow delete: if isOwner() && isValidId(roleUid) && !targetIsPermanentOwner(roleUid);
+    }
+
+    match /users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && (request.auth.uid == userId || isAdmin());
+      allow list: if isAdmin();
+
+      allow create: if isSignedIn() &&
+        isValidId(userId) &&
+        request.auth.uid == userId &&
+        incoming().userId == request.auth.uid &&
+        isTimestampBound(incoming().createdAt) &&
+        isValidUserProfile(incoming()) &&
+        incoming().coins == 500 &&
+        incoming().diamonds == 50 &&
+        incoming().suspended == false &&
+        incoming().kills == 0 &&
+        incoming().wins == 0 &&
+        incoming().matchesPlayed == 0 &&
+        incoming().ownedSkins.size() == 1 && incoming().ownedSkins[0] == 'default_cyber' &&
+        incoming().ownedEmotes.size() == 1 && incoming().ownedEmotes[0] == 'wave_neon' &&
+        (
+          (isBootstrappedOwner() && incoming().role == 'OWNER' && incoming().badges.hasOnly(['VERIFIED', 'CREATOR', 'VERIFIED_VIP', 'VERIFIED_ELITE'])) ||
+          (incoming().role == 'PLAYER' && incoming().badges.size() == 0 && (!('permanentOwner' in incoming()) || incoming().permanentOwner == false))
+        );
+
+      allow update: if isSignedIn() &&
+        isValidId(userId) &&
+        isValidUserProfile(incoming()) &&
+        incoming().userId == existing().userId &&
+        incoming().createdAt == existing().createdAt &&
+        // Nobody can ever flip permanentOwner from true -> false
+        (!('permanentOwner' in existing()) || existing().permanentOwner == false || incoming().permanentOwner == true) &&
+        (
+          // Tier 0: Permanent OWNER self-recovery & visual displayRole switching (never loses OWNER)
+          (isPermanentOwner() && request.auth.uid == userId &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['role', 'displayRole', 'permanentOwner', 'updatedAt']) &&
+            incoming().role == 'OWNER' &&
+            incoming().permanentOwner == true
+          ) ||
+          // Tier 1: OWNER / ADMIN staff actions (ADMIN cannot touch OWNER / permanentOwner)
+          (isAdmin() &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['role', 'displayRole', 'badges', 'coins', 'diamonds', 'ownedSkins', 'ownedEmotes', 'ownedWeapons', 'ownedAccessories', 'ownedGliders', 'ownedBackpacks', 'ownedPets', 'unlockedTitles', 'unlockedFrames', 'unlockedCharacters', 'suspended', 'updatedAt']) &&
+            (isOwner() || (incoming().role == existing().role && existing().role != 'OWNER' && !targetIsPermanentOwner(userId))) &&
+            (!targetIsPermanentOwner(userId) || incoming().role == 'OWNER')
+          ) ||
+          // Tier 2: Player loadout, avatar, rename, stats, mastery, clan, pass progress (non-decreasing stats)
+          (request.auth.uid == userId &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'gamerTag', 'selectedCharacterId', 'selectedWeaponId', 'selectedSkinId', 'selectedEmoteId', 'selectedGliderId', 'selectedBackpackId', 'selectedPetId', 'selectedTitleId', 'selectedFrameId', 'showcaseSkins', 'equippedAttachments', 'avatarBase64', 'kills', 'wins', 'matchesPlayed', 'xp', 'rankPoints', 'duelRankPoints', 'battlePassXp', 'tournamentsWon', 'weaponKillsMap', 'characterWinsMap', 'mapsPlayed', 'clanId', 'clanName', 'updatedAt']) &&
+            incoming().kills >= existing().kills &&
+            incoming().wins >= existing().wins &&
+            incoming().matchesPlayed >= existing().matchesPlayed &&
+            (!('tournamentsWon' in existing()) || !('tournamentsWon' in incoming()) || incoming().tournamentsWon >= existing().tournamentsWon)
+          ) ||
+          // Tier 3: Bounded player spending (rename / shop / premium pass — never mints above existing)
+          (request.auth.uid == userId &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'gamerTag', 'coins', 'diamonds', 'ownedSkins', 'ownedEmotes', 'ownedWeapons', 'ownedAccessories', 'ownedGliders', 'ownedBackpacks', 'ownedAttachments', 'ownedPets', 'unlockedTitles', 'unlockedFrames', 'unlockedCharacters', 'battlePassPremium', 'updatedAt']) &&
+            incoming().coins <= existing().coins &&
+            incoming().diamonds <= existing().diamonds &&
+            incoming().coins >= 0 &&
+            incoming().diamonds >= 0
+          ) ||
+          // Tier 4: Reward claims (mail / reward_codes / battle pass / daily / achievements / match coins)
+          (request.auth.uid == userId &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['coins', 'diamonds', 'ownedSkins', 'ownedEmotes', 'ownedWeapons', 'ownedAccessories', 'ownedGliders', 'ownedBackpacks', 'ownedPets', 'unlockedTitles', 'unlockedFrames', 'unlockedCharacters', 'claimedFreeTiers', 'claimedPremiumTiers', 'claimedAchievements', 'loginStreak', 'lastDailyClaimDay', 'updatedAt']) &&
+            incoming().coins >= existing().coins &&
+            incoming().coins <= existing().coins + 1000000 &&
+            incoming().diamonds >= existing().diamonds &&
+            incoming().diamonds <= existing().diamonds + 100000
+          )
+        );
+
+      allow delete: if false;
+
+      match /matches/{matchId} {
+        allow get: if isSignedIn() && isValidId(matchId) && (request.auth.uid == userId || isAdmin());
+        allow list: if isSignedIn() && (request.auth.uid == userId || isAdmin());
+        allow create: if isSignedIn() && isValidId(matchId) && request.auth.uid == userId && isValidMatchRecord(incoming());
+        allow update, delete: if false;
+      }
+
+      match /friends/{friendUid} {
+        allow get: if isSignedIn() && isValidId(friendUid) && (request.auth.uid == userId || request.auth.uid == friendUid);
+        allow list: if isSignedIn() && request.auth.uid == userId;
+        allow create: if isSignedIn() && isValidId(friendUid) && (request.auth.uid == userId || request.auth.uid == friendUid) && isValidFriendEntry(incoming());
+        allow update, delete: if isSignedIn() && isValidId(friendUid) && request.auth.uid == userId;
+      }
+
+      match /invites/{inviteId} {
+        allow get, list: if isSignedIn() && request.auth.uid == userId;
+        allow create: if isSignedIn() && isValidId(inviteId) && incoming().fromUid == request.auth.uid;
+        allow update, delete: if isSignedIn() && request.auth.uid == userId;
+      }
+
+      match /mails/{mailId} {
+        allow get, list: if isSignedIn() && (request.auth.uid == userId || isAdmin());
+        allow create: if isAdmin() && isValidId(mailId) && isValidMailMessage(incoming());
+        allow update: if isSignedIn() && isValidId(mailId) && request.auth.uid == userId &&
+          existing().claimed == false &&
+          incoming().claimed == true &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['claimed']);
+        allow delete: if isOwner() && isValidId(mailId);
+      }
+
+      match /transactions/{txId} {
+        allow get, list: if isSignedIn() && (request.auth.uid == userId || isAdmin());
+        allow create: if isSignedIn() && isValidId(txId) && (request.auth.uid == userId || isAdmin()) &&
+          incoming().userId == userId && isTimestampBound(incoming().createdAt);
+        allow update, delete: if false;
+      }
+    }
+
+    match /player_directory/{playerUid} {
+      allow get, list: if isSignedIn();
+
+      allow create: if isSignedIn() &&
+        isValidId(playerUid) &&
+        request.auth.uid == playerUid &&
+        incoming().userId == request.auth.uid &&
+        isValidDirectoryEntry(incoming()) &&
+        incoming().suspended == false &&
+        incoming().kills == 0 &&
+        incoming().wins == 0 &&
+        incoming().matchesPlayed == 0 &&
+        (
+          (isBootstrappedOwner() && incoming().role == 'OWNER') ||
+          (incoming().role == 'PLAYER' && incoming().badges.size() == 0)
+        );
+
+      allow update: if isSignedIn() &&
+        isValidId(playerUid) &&
+        isValidDirectoryEntry(incoming()) &&
+        incoming().userId == existing().userId &&
+        (
+          (isPermanentOwner() && request.auth.uid == playerUid &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['role', 'displayRole', 'permanentOwner', 'updatedAt']) &&
+            incoming().role == 'OWNER'
+          ) ||
+          (isAdmin() &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['role', 'displayRole', 'badges', 'suspended', 'updatedAt']) &&
+            (isOwner() || (incoming().role == existing().role && existing().role != 'OWNER' && !targetIsPermanentOwner(playerUid))) &&
+            (!targetIsPermanentOwner(playerUid) || incoming().role == 'OWNER')
+          ) ||
+          (request.auth.uid == playerUid &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'gamerTag', 'avatarBase64', 'online', 'kills', 'wins', 'matchesPlayed', 'rankPoints', 'clanName', 'updatedAt'])
+          )
+        );
+
+      allow delete: if false;
+    }
+
+    match /clans/{clanId} {
+      allow get, list: if isSignedIn();
+      allow create: if isSignedIn() && isValidId(clanId) && incoming().leaderUid == request.auth.uid;
+      allow update: if isSignedIn() && isValidId(clanId) &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'totalWins', 'description']);
+      allow delete: if isSignedIn() && (existing().leaderUid == request.auth.uid || isOwner());
+    }
+
+    match /chat_messages/{msgId} {
+      allow get, list: if isSignedIn();
+      allow create: if isSignedIn() && isValidId(msgId) &&
+        incoming().senderUid == request.auth.uid &&
+        incoming().text is string && incoming().text.size() >= 1 && incoming().text.size() <= 200;
+      allow delete: if isAdmin();
+      allow update: if false;
+    }
+
+    match /gamer_tags/{tagId} {
+      allow get: if isSignedIn();
+      allow create: if isSignedIn() && incoming().userId == request.auth.uid;
+      allow delete: if isSignedIn() && existing().userId == request.auth.uid;
+      allow update: if false;
+    }
+
+    match /shop_items/{itemId} {
+      allow get, list: if isSignedIn() && (resource.data.active == true || isAdmin());
+      allow create, update: if isAdmin() && isValidId(itemId) && isValidShopItem(incoming());
+      allow delete: if isOwner() && isValidId(itemId);
+    }
+
+    match /reward_codes/{codeId} {
+      allow get: if isSignedIn() && isValidId(codeId);
+      allow list: if isAdmin();
+      allow create: if isAdmin() && isValidId(codeId) && isTimestampBound(incoming().createdAt) && isValidRewardCode(incoming());
+      allow update: if (isAdmin() && isValidId(codeId) && incoming().createdAt == existing().createdAt && isValidRewardCode(incoming())) ||
+        (isSignedIn() && isValidId(codeId) &&
+          existing().active == true &&
+          existing().usedCount < existing().maxUses &&
+          incoming().usedCount == existing().usedCount + 1 &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['usedCount']));
+      allow delete: if isOwner() && isValidId(codeId);
+    }
+
+    match /code_redemptions/{redemptionId} {
+      allow get: if isSignedIn() && isValidId(redemptionId);
+      allow create: if isSignedIn() && isValidId(redemptionId) && incoming().userId == request.auth.uid;
+      allow update, delete: if false;
+    }
+
+    match /events/{eventId} {
+      allow get: if isSignedIn() && isValidId(eventId) && (existing().active == true || isAdmin());
+      allow list: if isSignedIn() && (resource.data.active == true || isAdmin());
+      allow create: if isAdmin() && isValidId(eventId) && isTimestampBound(incoming().createdAt) && isValidEvent(incoming());
+      allow update: if isAdmin() && isValidId(eventId) && incoming().createdAt == existing().createdAt && isValidEvent(incoming());
+      allow delete: if isOwner() && isValidId(eventId);
+    }
+
+    match /hero_balance/{heroId} {
+      allow get, list: if isSignedIn();
+      allow create, update: if isAdmin() && isValidId(heroId);
+      allow delete: if isOwner() && isValidId(heroId);
+    }
+
+    match /app_config/{docId} {
+      allow get, list: if isSignedIn();
+      allow create, update: if isAdmin() && isValidId(docId);
+      allow delete: if false;
+    }
+
+    match /admin_audit_logs/{logId} {
+      allow get: if isAdmin() && isValidId(logId);
+      allow list: if isAdmin();
+      allow create: if isAdmin() && isValidId(logId) && isValidAuditLog(incoming());
+      allow update, delete: if false;
+    }
+  }
+}

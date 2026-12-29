@@ -1,0 +1,92 @@
+[
+  {
+    "id": "01_Neon_Sakura",
+    "file": "01_Neon_Sakura.glb",
+    "display_name": "Neon Sakura",
+    "description": "Female cyberpunk scout; pink hair crest, cyan visor, black tactical suit.",
+    "format": "glb",
+    "animated": false,
+    "notes": "Static prototype mesh; add rig/animations before gameplay use."
+  },
+  {
+    "id": "02_Phantom_Zero",
+    "file": "02_Phantom_Zero.glb",
+    "display_name": "Phantom Zero",
+    "description": "Urban male phantom; long coat silhouette and blue shoulder lights.",
+    "format": "glb",
+    "animated": false,
+    "notes": "Static prototype mesh; add rig/animations before gameplay use."
+  },
+  {
+    "id": "03_Crimson_Oni",
+    "file": "03_Crimson_Oni.glb",
+    "display_name": "Crimson Oni",
+    "description": "Tech samurai; horned helmet, red armor and orange energy accents.",
+    "format": "glb",
+    "animated": false,
+    "notes": "Static prototype mesh; add rig/animations before gameplay use."
+  },
+  {
+    "id": "04_Void_Angel",
+    "file": "04_Void_Angel.glb",
+    "display_name": "Void Angel",
+    "description": "Silver aerial assassin; sleek armor and violet energy fins.",
+    "format": "glb",
+    "animated": false,
+    "notes": "Static prototype mesh; add rig/animations before gameplay use."
+  },
+  {
+    "id": "05_Frostbyte",
+    "file": "05_Frostbyte.glb",
+    "display_name": "Frostbyte",
+    "description": "Arctic soldier; icy armor, blue visor and cold-weather shoulder plates.",
+    "format": "glb",
+    "animated": false,
+    "notes": "Static prototype mesh; add rig/animations before gameplay use."
+  },
+  {
+    "id": "06_Volt_Queen",
+    "file": "06_Volt_Queen.glb",
+    "display_name": "Volt Queen",
+    "description": "Electric fighter; dark suit, red lightning crest and angular shoulder pads.",
+    "format": "glb",
+    "animated": false,
+    "notes": "Static prototype mesh; add rig/animations before gameplay use."
+  },
+  {
+    "id": "07_Dust_Reaper",
+    "file": "07_Dust_Reaper.glb",
+    "display_name": "Dust Reaper",
+    "description": "Desert bounty hunter; sand armor, scarf and utility pack.",
+    "format": "glb",
+    "animated": false,
+    "notes": "Static prototype mesh; add rig/animations before gameplay use."
+  },
+  {
+    "id": "08_Holo_Ninja",
+    "file": "08_Holo_Ninja.glb",
+    "display_name": "Holo Ninja",
+    "description": "Holographic ninja; violet armor, glowing headband and twin side fins.",
+    "format": "glb",
+    "animated": false,
+    "notes": "Static prototype mesh; add rig/animations before gameplay use."
+  },
+  {
+    "id": "09_Mecha_Pulse",
+    "file": "09_Mecha_Pulse.glb",
+    "display_name": "Mecha Pulse",
+    "description": "Compact combat android; blue plating, orange reactor and mechanical limbs.",
+    "format": "glb",
+    "animated": false,
+    "notes": "Static prototype mesh; add rig/animations before gameplay use."
+  },
+  {
+    "id": "10_Golden_Eclipse",
+    "file": "10_Golden_Eclipse.glb",
+    "display_name": "Golden Eclipse",
+    "description": "Legendary dark-gold warrior; crown-like helmet and broad gold armor.",
+    "format": "glb",
+    "animated": false,
+    "notes": "Static prototype mesh; add rig/animations before gameplay use."
+  }
+]

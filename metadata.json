@@ -1,0 +1,6 @@
+{
+  "name": "CYBERCLUB",
+  "description": "Shooter Battle Royale 3D cyberpunk para Android con personajes cuadrados estilo Roblox, nave de despliegue, zona segura, vehículos, 6 mapas, pase de batalla, clasificatoria, clanes y panel Owner permanente.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
