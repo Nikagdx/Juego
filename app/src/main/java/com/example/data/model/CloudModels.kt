@@ -51,6 +51,9 @@ data class UserProfile(
     val claimedFreeTiers: List<Long> = emptyList(),
     val claimedPremiumTiers: List<Long> = emptyList(),
     val claimedAchievements: List<String> = emptyList(),
+    val claimedMissions: List<String> = emptyList(),
+    val missionResetDay: String = "",
+    val missionResetWeek: String = "",
     val loginStreak: Long = 1L,
     val lastDailyClaimDay: String = "",
     val clanId: String = "",
@@ -68,6 +71,8 @@ data class UserProfile(
     val weaponKillsMap: Map<String, Long> = emptyMap(),
     val characterWinsMap: Map<String, Long> = emptyMap(),
     val mapsPlayed: List<String> = emptyList(),
+    val royaleWonIds: List<String> = emptyList(),
+    val royaleExcludedByBanner: Map<String, List<String>> = emptyMap(),
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
@@ -324,3 +329,71 @@ data class AdminAuditLog(
     val details: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null
 )
+
+data class MatchRewardTotals(
+    val shouldPersist: Boolean = false,
+    val isDuel: Boolean = false,
+    val winInc: Long = 0L,
+    val killsInc: Long = 0L,
+    val xpAdded: Long = 0L,
+    val battlePassXpAdded: Long = 0L,
+    val coinsAdded: Long = 0L,
+    val diamondsAdded: Long = 0L,
+    val rawRpDelta: Long = 0L,
+    val isTournamentWin: Boolean = false,
+    val isFinalChampion: Boolean = false
+)
+
+object MatchRewardPolicy {
+    fun isTraining(mode: GameMode): Boolean = mode == GameMode.TRAINING
+
+    fun clampRankPoints(currentRp: Long, delta: Long): Pair<Long, Long> {
+        val safeCurrent = currentRp.coerceAtLeast(0L)
+        val next = (safeCurrent + delta).coerceAtLeast(0L)
+        return next to (next - safeCurrent)
+    }
+
+    fun computeTotals(result: MatchResult, completedRound: TournamentRoundDef?): MatchRewardTotals {
+        if (isTraining(result.mode)) {
+            return MatchRewardTotals(shouldPersist = false)
+        }
+        val isDuel = result.mode == GameMode.DUEL_1V1 || result.mode == GameMode.DUEL_2V2
+        val tourWin = completedRound != null && result.victory
+        val baseXp = result.xpEarned.coerceAtLeast(0L)
+        val tourXp = if (tourWin) completedRound!!.rewardXp.coerceAtLeast(0L) else 0L
+        val baseCoins = result.coinsEarned.coerceIn(0L, 2000L)
+        val tourCoins = if (tourWin) completedRound!!.rewardCoins.coerceIn(0L, 18000L) else 0L
+        val tourDiamonds = if (tourWin) completedRound!!.rewardDiamonds.coerceIn(0L, 5000L) else 0L
+        return MatchRewardTotals(
+            shouldPersist = true,
+            isDuel = isDuel,
+            winInc = if (result.victory) 1L else 0L,
+            killsInc = result.kills.coerceIn(0, 100).toLong(),
+            xpAdded = baseXp + tourXp,
+            battlePassXpAdded = (baseXp * 0.85).toLong().coerceAtLeast(0L),
+            coinsAdded = (baseCoins + tourCoins).coerceIn(0L, 20000L),
+            diamondsAdded = tourDiamonds,
+            rawRpDelta = result.rpDelta,
+            isTournamentWin = tourWin,
+            isFinalChampion = tourWin && completedRound?.roundIndex == 2
+        )
+    }
+}
+
+data class MatchSaveOutcome(
+    val xpAdded: Long,
+    val battlePassXpAdded: Long,
+    val coinsAdded: Long,
+    val diamondsAdded: Long,
+    val appliedRpDelta: Long,
+    val newRankPoints: Long
+)
+
+sealed interface MatchRewardSaveState {
+    data object Idle : MatchRewardSaveState
+    data object Saving : MatchRewardSaveState
+    data object TrainingNoReward : MatchRewardSaveState
+    data class Saved(val outcome: MatchSaveOutcome, val isCloud: Boolean) : MatchRewardSaveState
+    data class Error(val message: String) : MatchRewardSaveState
+}
+

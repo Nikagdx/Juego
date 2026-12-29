@@ -109,10 +109,13 @@ import com.example.ui.theme.WarmGold
 
 private enum class InvCategory(val label: String, val icon: ImageVector) {
     WEAPONS("ARMAS", Icons.Default.Shield),
+    GEAR("EQUIPO", Icons.Default.Inventory2),
     PETS("MASCOTAS", Icons.Default.Pets),
     EMOTES("EMOTES", Icons.Default.SentimentSatisfiedAlt),
     BANNERS("BANNERS", Icons.Default.Image)
 }
+
+private enum class GearKind { SKIN, GLIDER, BACKPACK, ACCESSORY }
 
 private data class InvCardItem(
     val id: String,
@@ -120,6 +123,8 @@ private data class InvCardItem(
     val subtitle: String,
     val count: Int = 1,
     val equipped: Boolean = false,
+    val equippable: Boolean = true,
+    val gearKind: GearKind? = null,
     val icon: ImageVector? = null,
     val thumbnailResId: Int? = null
 )
@@ -133,6 +138,8 @@ fun InventoryScreen(
     onEquipPet: (String) -> Unit = {},
     onEquipWeapon: (String) -> Unit = {},
     onEquipBanner: (String) -> Unit = {},
+    onEquipGlider: (String) -> Unit = {},
+    onEquipBackpack: (String) -> Unit = {},
     onBack: () -> Unit
 ) {
     BackHandler { onBack() }
@@ -142,6 +149,15 @@ fun InventoryScreen(
     // Safe local equipped state synchronized from profile/Firestore
     var eqWeapon by remember(profile?.selectedWeaponId) {
         mutableStateOf(profile?.selectedWeaponId?.takeIf { it.isNotBlank() } ?: GameCatalog.weapons.first().id)
+    }
+    var eqSkin by remember(profile?.selectedSkinId) {
+        mutableStateOf(GameCatalog.normalizeSkinId(profile?.selectedSkinId))
+    }
+    var eqGlider by remember(profile?.selectedGliderId) {
+        mutableStateOf(profile?.selectedGliderId?.takeIf { it.isNotBlank() } ?: "glider_cyber")
+    }
+    var eqBackpack by remember(profile?.selectedBackpackId) {
+        mutableStateOf(profile?.selectedBackpackId?.takeIf { it.isNotBlank() } ?: "pack_basic")
     }
     var eqPet by remember(profile?.selectedPetId) {
         mutableStateOf(profile?.selectedPetId?.takeIf { it.isNotBlank() } ?: "pet_kitsune")
@@ -208,6 +224,71 @@ fun InventoryScreen(
         }.getOrElse { emptyList() }
     }
 
+    val gearItems = remember(
+        profile?.ownedSkins,
+        profile?.ownedGliders,
+        profile?.ownedBackpacks,
+        profile?.ownedAccessories,
+        eqSkin,
+        eqGlider,
+        eqBackpack
+    ) {
+        runCatching {
+            val skinItems = GameCatalog.normalizeOwnedSkins(profile?.ownedSkins.orEmpty()).map { sid ->
+                val s = GameCatalog.skin(sid)
+                InvCardItem(
+                    id = "skin_${s.id}",
+                    title = s.name,
+                    subtitle = "Skin 3D · ${s.rarity.label}",
+                    equipped = s.id == eqSkin,
+                    equippable = true,
+                    gearKind = GearKind.SKIN,
+                    icon = Icons.Default.Inventory2
+                )
+            }
+            val gliderIds = profile?.ownedGliders.orEmpty().ifEmpty { listOf("glider_cyber") }.distinct()
+            val gliderItems = gliderIds.map { gid ->
+                val g = GameCatalog.glider(gid)
+                InvCardItem(
+                    id = "glider_${g.id}",
+                    title = g.name,
+                    subtitle = "Planeador · ${g.rarity.label}",
+                    equipped = g.id == eqGlider,
+                    equippable = true,
+                    gearKind = GearKind.GLIDER,
+                    icon = Icons.Default.Shield
+                )
+            }
+            val packIds = profile?.ownedBackpacks.orEmpty().ifEmpty { listOf("pack_basic") }.distinct()
+            val packItems = packIds.map { pid ->
+                val name = GameCatalog.accessoriesCatalog.firstOrNull { it.first == pid }?.second ?: pid
+                InvCardItem(
+                    id = "pack_$pid",
+                    title = name,
+                    subtitle = "Mochila",
+                    equipped = pid == eqBackpack,
+                    equippable = true,
+                    gearKind = GearKind.BACKPACK,
+                    icon = Icons.Default.Inventory2
+                )
+            }
+            val accIds = profile?.ownedAccessories.orEmpty().distinct()
+            val accItems = accIds.map { aid ->
+                val name = GameCatalog.accessoriesCatalog.firstOrNull { it.first == aid }?.second ?: aid
+                InvCardItem(
+                    id = "acc_$aid",
+                    title = name,
+                    subtitle = "Accesorio",
+                    equipped = true,
+                    equippable = false,
+                    gearKind = GearKind.ACCESSORY,
+                    icon = Icons.Default.Inventory2
+                )
+            }
+            skinItems + gliderItems + packItems + accItems
+        }.getOrElse { emptyList() }
+    }
+
     val bannersItems = remember(profile?.unlockedFrames, eqBanner) {
         runCatching {
             val bannerArt = listOf(
@@ -220,13 +301,18 @@ fun InventoryScreen(
             val ids = if (raw.isEmpty()) listOf("frame_neon_cyan") else raw
             ids.mapIndexed { idx, fid ->
                 val f = EvolutionCatalog.frame(fid)
+                val thumb = when (f.id) {
+                    "frame_lunar_moon" -> R.drawable.img_login_moon_city_1798520452283
+                    "frame_golden_eclipse" -> R.drawable.img_event_cyber_banner_1798149495750
+                    else -> bannerArt[idx % bannerArt.size]
+                }
                 InvCardItem(
                     id = f.id,
                     title = f.name,
                     subtitle = "Banner · Marco",
                     count = 1,
                     equipped = f.id == eqBanner,
-                    thumbnailResId = bannerArt[idx % bannerArt.size]
+                    thumbnailResId = thumb
                 )
             }
         }.getOrElse { emptyList() }
@@ -234,6 +320,7 @@ fun InventoryScreen(
 
     val activeItems = when (cat) {
         InvCategory.WEAPONS -> weaponsItems
+        InvCategory.GEAR -> gearItems
         InvCategory.PETS -> petsItems
         InvCategory.EMOTES -> emotesItems
         InvCategory.BANNERS -> bannersItems
@@ -307,6 +394,7 @@ fun InventoryScreen(
                     val sel = c == cat
                     val count = when (c) {
                         InvCategory.WEAPONS -> weaponsItems.size
+                        InvCategory.GEAR -> gearItems.size
                         InvCategory.PETS -> petsItems.size
                         InvCategory.EMOTES -> emotesItems.size
                         InvCategory.BANNERS -> bannersItems.size
@@ -443,7 +531,7 @@ fun InventoryScreen(
                                 }
 
                                 // Estado "Equipado" o botón amarillo EQUIPAR (#facc15)
-                                if (item.equipped) {
+                                if (item.equipped || !item.equippable) {
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
@@ -456,7 +544,12 @@ fun InventoryScreen(
                                     ) {
                                         Icon(Icons.Default.Check, contentDescription = "Equipado", tint = HoloGreen, modifier = Modifier.size(13.dp))
                                         Spacer(Modifier.width(4.dp))
-                                        Text("Equipado", fontSize = 9.sp, fontWeight = FontWeight.Bold, color = HoloGreen)
+                                        Text(
+                                            if (item.equippable) "Equipado" else "Desbloqueado",
+                                            fontSize = 9.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = HoloGreen
+                                        )
                                     }
                                 } else {
                                     Box(
@@ -471,6 +564,26 @@ fun InventoryScreen(
                                                     InvCategory.WEAPONS -> {
                                                         eqWeapon = item.id
                                                         onEquipWeapon(item.id)
+                                                    }
+                                                    InvCategory.GEAR -> {
+                                                        when (item.gearKind) {
+                                                            GearKind.SKIN -> {
+                                                                val sid = item.id.removePrefix("skin_")
+                                                                eqSkin = sid
+                                                                onEquipSkin(sid)
+                                                            }
+                                                            GearKind.GLIDER -> {
+                                                                val gid = item.id.removePrefix("glider_")
+                                                                eqGlider = gid
+                                                                onEquipGlider(gid)
+                                                            }
+                                                            GearKind.BACKPACK -> {
+                                                                val pid = item.id.removePrefix("pack_")
+                                                                eqBackpack = pid
+                                                                onEquipBackpack(pid)
+                                                            }
+                                                            else -> Unit
+                                                        }
                                                     }
                                                     InvCategory.PETS -> {
                                                         eqPet = item.id

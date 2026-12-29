@@ -657,7 +657,9 @@ object GameCatalog {
         WeaponDef("neon_sniper", "SR-99 Eclipse", WeaponCategory.SNIPER, 88, 2.0f, 0.85f, 110f, 5, 25, 2.4f, 0.35f, 4.2f, 1, 28f, 1.18f, 0xFFFFC83D),
         WeaponDef("rail_nova", "QR-X Pulsar", WeaponCategory.SPECIAL, 42, 1.75f, 2.8f, 78f, 12, 60, 2.05f, 1.0f, 2.1f, 1, 46f, 0.96f, 0xFF00F5A0),
         WeaponDef("neon_katana", "Katana Neón", WeaponCategory.MELEE, 58, 1.3f, 2.2f, 3.8f, 1, 999, 0.4f, 0.0f, 0.0f, 1, 68f, 1.05f, 0xFF00E5FF),
-        WeaponDef("emp_grenade", "Granada EMP", WeaponCategory.GRENADE, 78, 1.0f, 0.9f, 24f, 2, 6, 1.2f, 1.5f, 0.5f, 1, 62f, 0.25f, 0xFFFF6B35)
+        WeaponDef("emp_grenade", "Granada EMP", WeaponCategory.GRENADE, 78, 1.0f, 0.9f, 24f, 2, 6, 1.2f, 1.5f, 0.5f, 1, 62f, 0.25f, 0xFFFF6B35),
+        WeaponDef("aegis_rifle", "Rifle Égida", WeaponCategory.ASSAULT_RIFLE, 31, 1.85f, 8.2f, 76f, 34, 170, 1.55f, 1.55f, 1.05f, 1, 46f, 0.94f, 0xFFFACC15),
+        WeaponDef("eclipse_smg", "SMG Eclipse", WeaponCategory.SMG, 21, 1.65f, 11.8f, 40f, 36, 180, 1.35f, 2.4f, 0.85f, 1, 52f, 0.66f, 0xFFFF2A85)
     )
 
     fun weapon(id: String): WeaponDef =
@@ -701,6 +703,7 @@ object GameCatalog {
     val gliders: List<GliderDef> = listOf(
         GliderDef("glider_cyber", "Ala Cian Base", SkinRarity.COMMON, 0xFF14213D, 0xFF00E5FF),
         GliderDef("glider_violet", "Delta Violeta", SkinRarity.EPIC, 0xFF3E1868, 0xFFC084FC),
+        GliderDef("glider_nova", "Ala Nova", SkinRarity.LEGENDARY, 0xFF31105A, 0xFFA855F7),
         GliderDef("glider_gold", "Planeador Áureo", SkinRarity.LEGENDARY, 0xFF785109, 0xFFFFC83D),
         GliderDef("glider_flame", "Alas de Fénix", SkinRarity.MYTHIC, 0xFF7C2D12, 0xFFFF6B35)
     )
@@ -763,50 +766,83 @@ object GameCatalog {
         "fx_rain_aura" to "Aura Lluvia Eléctrica"
     )
 
-    val battlePassTiers: List<BattlePassTier> = (1..20).map { lvl ->
-        BattlePassTier(
-            level = lvl,
-            xpRequired = (lvl * 250L),
-            freeLabel = when (lvl) {
-                5 -> "Skin Nova_Valkyrie"
-                10 -> "500 Monedas"
-                15 -> "25 Diamantes"
-                20 -> "45 Diamantes"
-                else -> "${100 + lvl * 20} Monedas"
-            },
-            freeCoins = if (lvl == 5 || lvl == 15 || lvl == 20) 0L else if (lvl == 10) 500L else (100 + lvl * 20).toLong(),
-            freeDiamonds = when (lvl) {
-                15 -> 25L
-                20 -> 45L
-                else -> 0L
-            },
-            freeSkinId = when (lvl) {
-                5 -> "nova_valkyrie"
-                else -> null
-            },
-            premiumLabel = when (lvl) {
-                1 -> "Delta Violeta (Planeador)"
-                5 -> "Skin Lyra_Archmage"
-                10 -> "Emote Pose Victoria"
-                15 -> "Planeador Áureo"
-                20 -> "Skin Shade_Demon"
-                else -> "${15 + lvl * 3} Diamantes"
-            },
-            premiumCoins = if (lvl in listOf(1, 5, 10, 15, 20)) 200L else 0L,
-            premiumDiamonds = if (lvl in listOf(10, 20, 30, 40, 50)) 20L else 0L,
-            premiumSkinId = when (lvl) {
-                20 -> "lyra_archmage"
-                50 -> "shade_demon"
-                else -> null
-            },
-            premiumGliderId = when (lvl) {
-                10 -> "glider_violet"
-                35 -> "glider_gold"
-                else -> null
-            },
-            premiumEmoteId = if (lvl == 15) "victory_blade" else null
+    const val BATTLE_PASS_XP_PER_LEVEL: Long = 1500L
+
+    fun battlePassTier(level: Int): BattlePassTier {
+        val safeLvl = level.coerceIn(1, 50)
+        val xpReq = safeLvl * BATTLE_PASS_XP_PER_LEVEL
+
+        var fLabel = "${100 + safeLvl * 10} Monedas"
+        var fCoins = (100 + safeLvl * 10).toLong()
+        var fDiamonds = 0L
+        var fSkinId: String? = null
+
+        when (safeLvl) {
+            5 -> { fLabel = "Skin Nova_Valkyrie"; fCoins = 0L; fDiamonds = 0L; fSkinId = "nova_valkyrie" }
+            10 -> { fLabel = "500 Monedas"; fCoins = 500L; fDiamonds = 0L }
+            15 -> { fLabel = "25 Diamantes"; fCoins = 0L; fDiamonds = 25L }
+            20 -> { fLabel = "50 Diamantes"; fCoins = 0L; fDiamonds = 50L }
+            25 -> { fLabel = "35 Diamantes"; fCoins = 0L; fDiamonds = 35L }
+            30 -> { fLabel = "600 Monedas"; fCoins = 600L; fDiamonds = 0L }
+            35 -> { fLabel = "45 Diamantes"; fCoins = 0L; fDiamonds = 45L }
+            40 -> { fLabel = "800 Monedas"; fCoins = 800L; fDiamonds = 0L }
+            45 -> { fLabel = "60 Diamantes"; fCoins = 0L; fDiamonds = 60L }
+            50 -> { fLabel = "100 Diamantes"; fCoins = 0L; fDiamonds = 100L }
+            else -> {
+                if (safeLvl % 4 == 0) {
+                    val c = (200 + safeLvl * 15).toLong()
+                    fLabel = "$c Monedas"
+                    fCoins = c
+                }
+            }
+        }
+
+        var pLabel = "${15 + (safeLvl / 2)} Diamantes"
+        var pCoins = 0L
+        var pDiamonds = (15 + (safeLvl / 2)).toLong()
+        var pSkinId: String? = null
+        var pGliderId: String? = null
+        var pEmoteId: String? = null
+
+        when (safeLvl) {
+            1 -> { pLabel = "Planeador Delta Violeta"; pCoins = 0L; pDiamonds = 0L; pGliderId = "glider_violet" }
+            5 -> { pLabel = "Skin Lyra_Archmage"; pCoins = 0L; pDiamonds = 0L; pSkinId = "lyra_archmage" }
+            10 -> { pLabel = "Emote Pose Victoria"; pCoins = 0L; pDiamonds = 0L; pEmoteId = "victory_blade" }
+            15 -> { pLabel = "Planeador Áureo"; pCoins = 0L; pDiamonds = 0L; pGliderId = "glider_gold" }
+            20 -> { pLabel = "Skin Shade_Demon"; pCoins = 0L; pDiamonds = 0L; pSkinId = "shade_demon" }
+            25 -> { pLabel = "60 Diamantes"; pCoins = 0L; pDiamonds = 60L }
+            30 -> { pLabel = "80 Diamantes"; pCoins = 0L; pDiamonds = 80L }
+            35 -> { pLabel = "100 Diamantes"; pCoins = 0L; pDiamonds = 100L }
+            40 -> { pLabel = "120 Diamantes"; pCoins = 0L; pDiamonds = 120L }
+            45 -> { pLabel = "150 Diamantes"; pCoins = 0L; pDiamonds = 150L }
+            50 -> { pLabel = "250 Diamantes"; pCoins = 0L; pDiamonds = 250L }
+            else -> {
+                if (safeLvl % 3 == 0) {
+                    val c = (300 + safeLvl * 20).toLong()
+                    pLabel = "$c Monedas"
+                    pCoins = c
+                    pDiamonds = 0L
+                }
+            }
+        }
+
+        return BattlePassTier(
+            level = safeLvl,
+            xpRequired = xpReq,
+            freeLabel = fLabel,
+            freeCoins = fCoins,
+            freeDiamonds = fDiamonds,
+            freeSkinId = fSkinId,
+            premiumLabel = pLabel,
+            premiumCoins = pCoins,
+            premiumDiamonds = pDiamonds,
+            premiumSkinId = pSkinId,
+            premiumGliderId = pGliderId,
+            premiumEmoteId = pEmoteId
         )
     }
+
+    val battlePassTiers: List<BattlePassTier> = (1..20).map { battlePassTier(it) }
 
     val achievements: List<AchievementDef>
         get() = EvolutionCatalog.achievements60

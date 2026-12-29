@@ -410,7 +410,8 @@ fun ProfileScreen(
                                 .padding(horizontal = 8.dp, vertical = 4.dp)
                         )
                     }
-                    if (isGuest) {
+                    val showLinkGoogle = false
+                    if (isGuest && showLinkGoogle) {
                         Box(
                             modifier = Modifier
                                 .minimumInteractiveComponentSize()
@@ -1196,7 +1197,8 @@ fun ProfileScreen(
                                         Text(safeData.nickname, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = TextPrimary)
                                         Text("UID: ${safeData.uidLabel}", fontSize = 9.5.sp, color = TextSecondary)
                                     }
-                                    if (isGuest) {
+                                    val showLinkAccount = false
+                                    if (isGuest && showLinkAccount) {
                                         Button(
                                             onClick = onLinkGoogle,
                                             colors = ButtonDefaults.buttonColors(containerColor = CtaYellowClean, contentColor = VoidBlack),
@@ -1204,7 +1206,7 @@ fun ProfileScreen(
                                         ) {
                                             Text("VINCULAR", fontSize = 9.5.sp, fontWeight = FontWeight.Black)
                                         }
-                                    } else {
+                                    } else if (!isGuest) {
                                         Text("GOOGLE ACTIVO", fontSize = 9.sp, fontWeight = FontWeight.Bold, color = HoloGreen)
                                     }
                                 }

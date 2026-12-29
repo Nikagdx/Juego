@@ -33,6 +33,9 @@ import com.example.data.model.MatchHistoryRecord
 import com.example.data.model.MatchInvite
 import com.example.data.model.MatchReplayRecord
 import com.example.data.model.MatchResult
+import com.example.data.model.MatchRewardPolicy
+import com.example.data.model.MatchRewardSaveState
+import com.example.data.model.MatchSaveOutcome
 import com.example.data.model.PlayerDirectoryEntry
 import com.example.data.model.PlayerRole
 import com.example.data.model.RewardCode
@@ -53,13 +56,18 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.UUID
 
 enum class AppScreen {
     LOBBY,
@@ -105,6 +113,8 @@ class CyberclubViewModel(
     val audioEngine = CyberAudioEngine()
     val authEmail: String? = firebaseUser?.email
     val authEmailVerified: Boolean = firebaseUser?.isEmailVerified == true
+    private val firebaseDisplayNameFallback: String =
+        firebaseUser?.displayName?.trim()?.takeIf { it.isNotBlank() } ?: "Owner"
 
     private val _screen = MutableStateFlow(AppScreen.LOBBY)
     val screen: StateFlow<AppScreen> = _screen.asStateFlow()
@@ -157,11 +167,32 @@ class CyberclubViewModel(
     private val _tournamentChampion = MutableStateFlow(false)
     val tournamentChampion: StateFlow<Boolean> = _tournamentChampion.asStateFlow()
 
+    private data class MatchSubmission(
+        val submissionId: String,
+        val result: MatchResult,
+        val completedRound: TournamentRoundDef?,
+        var savedLocally: Boolean = false,
+        var replaySaved: Boolean = false,
+        var tournamentAdvanced: Boolean = false
+    )
+
     private var activeTournamentRound: TournamentRoundDef? = null
+    private var isTournamentSession: Boolean = false
     private var lastLaunchedConfig: CustomRoomConfig? = null
+
+    private val _isTournamentMatch = MutableStateFlow(false)
+    val isTournamentMatch: StateFlow<Boolean> = _isTournamentMatch.asStateFlow()
+
+    private val _matchRewardSaveState = MutableStateFlow<MatchRewardSaveState>(MatchRewardSaveState.Idle)
+    val matchRewardSaveState: StateFlow<MatchRewardSaveState> = _matchRewardSaveState.asStateFlow()
+
+    private var currentMatchSubmission: MatchSubmission? = null
+    private val matchSaveInFlight = java.util.concurrent.atomic.AtomicBoolean(false)
 
     private val _statusBanner = MutableStateFlow<String?>(null)
     val statusBanner: StateFlow<String?> = _statusBanner.asStateFlow()
+
+    private val royaleSpinInFlight = java.util.concurrent.atomic.AtomicBoolean(false)
 
     private val _fps = MutableStateFlow(60)
     val fps: StateFlow<Int> = _fps.asStateFlow()
@@ -178,23 +209,30 @@ class CyberclubViewModel(
     private val _chatChannel = MutableStateFlow("global")
     val chatChannel: StateFlow<String> = _chatChannel.asStateFlow()
 
-    private val _guestProfile = MutableStateFlow(
-        UserProfile(
-            userId = "guest_local",
-            displayName = "Invitado",
-            gamerTag = "INVITADO",
-            playerCode = "CC-LOCAL",
-            coins = 800L,
-            diamonds = 80L,
-            selectedPetId = "pet_kitsune",
-            ownedPets = listOf("pet_kitsune"),
-            selectedTitleId = "title_rookie",
-            unlockedTitles = listOf("title_rookie"),
-            selectedFrameId = "frame_neon_cyan",
-            unlockedFrames = listOf("frame_neon_cyan")
-        )
-    )
+    private val guestStorageLock = Mutex()
+    @Volatile private var guestMutatedBeforeLoad = false
+
+    private val _guestProfile = MutableStateFlow(PreferencesRepository.defaultGuestProfile())
     private val _guestHistory = MutableStateFlow<List<MatchHistoryRecord>>(emptyList())
+
+    private fun updateGuestProfile(transform: (UserProfile) -> UserProfile) {
+        guestMutatedBeforeLoad = true
+        _guestProfile.update(transform)
+        viewModelScope.launch {
+            persistGuestStateToDisk(saveProfile = true, saveHistory = false)
+        }
+    }
+
+    private suspend fun persistGuestStateToDisk(saveProfile: Boolean = true, saveHistory: Boolean = false) {
+        guestStorageLock.withLock {
+            if (saveProfile) {
+                runCatching { prefsRepository.saveGuestProfile(_guestProfile.value) }
+            }
+            if (saveHistory) {
+                runCatching { prefsRepository.saveGuestHistory(_guestHistory.value) }
+            }
+        }
+    }
 
     private fun handleStreamError(error: Throwable): Boolean {
         val fsError = generateSequence(error) { it.cause }
@@ -203,16 +241,51 @@ class CyberclubViewModel(
         return fsError == null && error is CancellationException
     }
 
+    private val _isProfileLoading = MutableStateFlow(!isGuest && firebaseUser != null)
+    val isProfileLoading: StateFlow<Boolean> = _isProfileLoading.asStateFlow()
+
+    private val _cachedProfile = MutableStateFlow<UserProfile?>(null)
+    private val _confirmedOwnerAccess = MutableStateFlow(isBootstrappedOwnerAuth())
+    private val _confirmedAdminAccess = MutableStateFlow(isBootstrappedOwnerAuth())
+
+    private val serverOwnerRegistry: StateFlow<Boolean> = if (isGuest) {
+        MutableStateFlow(false).asStateFlow()
+    } else {
+        repository.observeMyOwnerRegistry(uid)
+            .stateIn(viewModelScope, SharingStarted.Eagerly, false)
+    }
+
+    private val serverStaffRole: StateFlow<String?> = if (isGuest) {
+        MutableStateFlow<String?>(null).asStateFlow()
+    } else {
+        repository.observeMyStaffRole(uid)
+            .stateIn(viewModelScope, SharingStarted.Eagerly, null)
+    }
+
     val profile: StateFlow<UserProfile?> = if (isGuest) {
         _guestProfile.asStateFlow()
     } else {
         repository.observeMyProfile(uid)
+            .onEach { loaded ->
+                if (loaded != null) {
+                    _cachedProfile.value = loaded
+                    _isProfileLoading.value = false
+                }
+            }
             .catch { error ->
                 if (handleStreamError(error)) throw error
                 _statusBanner.value = "Error al cargar perfil: ${error.message}"
-                emit(null)
+                _isProfileLoading.value = false
+                emit(_cachedProfile.value)
             }
-            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), null)
+            .stateIn(viewModelScope, SharingStarted.Eagerly, null)
+    }
+
+    val effectiveProfileState: StateFlow<UserProfile?> = if (isGuest) {
+        _guestProfile.asStateFlow()
+    } else {
+        combine(profile, _cachedProfile) { live, cached -> live ?: cached }
+            .stateIn(viewModelScope, SharingStarted.Eagerly, null)
     }
 
     val matchHistory: StateFlow<List<MatchHistoryRecord>> = if (isGuest) {
@@ -327,20 +400,106 @@ class CyberclubViewModel(
     private val _auditLogs = MutableStateFlow<List<AdminAuditLog>>(emptyList())
     val auditLogs: StateFlow<List<AdminAuditLog>> = _auditLogs.asStateFlow()
 
-    /** Real permanent OWNER access — NEVER affected by displayRole visual switches. */
-    fun hasOwnerPanelAccess(p: UserProfile? = profile.value): Boolean =
+    private fun currentAuthEmail(): String? =
+        runCatching { com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.email }.getOrNull() ?: authEmail
+
+    private fun currentAuthEmailVerified(): Boolean =
+        runCatching { com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.isEmailVerified == true }.getOrDefault(false) || authEmailVerified
+
+    private fun isBootstrappedOwnerAuth(): Boolean =
+        !isGuest &&
+            currentAuthEmailVerified() &&
+            currentAuthEmail().equals(com.example.data.model.OwnerSecurity.PERMANENT_OWNER_EMAIL, ignoreCase = true)
+
+    val canAccessOwnerPanelState: StateFlow<Boolean> = if (isGuest) {
+        MutableStateFlow(false).asStateFlow()
+    } else {
+        combine(
+            effectiveProfileState,
+            serverOwnerRegistry,
+            serverStaffRole,
+            isProfileLoading
+        ) { prof, inRegistry, staffRole, _ ->
+            val currentCheck = isBootstrappedOwnerAuth() ||
+                inRegistry ||
+                staffRole == PlayerRole.OWNER.id ||
+                (prof?.hasOwnerPanelAccess(currentAuthEmail(), currentAuthEmailVerified(), staffRole) == true)
+            if (currentCheck) {
+                _confirmedOwnerAccess.value = true
+                true
+            } else {
+                _confirmedOwnerAccess.value
+            }
+        }.stateIn(viewModelScope, SharingStarted.Eagerly, isBootstrappedOwnerAuth())
+    }
+
+    val canAccessAdminPanelState: StateFlow<Boolean> = if (isGuest) {
+        MutableStateFlow(false).asStateFlow()
+    } else {
+        combine(
+            effectiveProfileState,
+            canAccessOwnerPanelState,
+            serverStaffRole,
+            isProfileLoading
+        ) { prof, ownerAccess, staffRole, loading ->
+            val currentCheck = ownerAccess ||
+                staffRole == PlayerRole.OWNER.id ||
+                staffRole == PlayerRole.ADMIN.id ||
+                (prof?.hasAdminPanelAccess(currentAuthEmail(), currentAuthEmailVerified(), staffRole) == true)
+            when {
+                currentCheck -> {
+                    _confirmedAdminAccess.value = true
+                    true
+                }
+                loading || prof == null -> _confirmedAdminAccess.value
+                else -> false
+            }
+        }.stateIn(viewModelScope, SharingStarted.Eagerly, isBootstrappedOwnerAuth())
+    }
+
+    /** Real permanent OWNER access — NEVER affected by displayRole visual switches or loading states. */
+    fun hasOwnerPanelAccess(p: UserProfile? = effectiveProfileState.value): Boolean =
         !isGuest && (
-            p?.hasOwnerPanelAccess(authEmail, authEmailVerified)
-                ?: (authEmailVerified && authEmail.equals(com.example.data.model.OwnerSecurity.PERMANENT_OWNER_EMAIL, ignoreCase = true))
+            canAccessOwnerPanelState.value ||
+                _confirmedOwnerAccess.value ||
+                isBootstrappedOwnerAuth() ||
+                serverOwnerRegistry.value ||
+                serverStaffRole.value == PlayerRole.OWNER.id ||
+                p?.hasOwnerPanelAccess(currentAuthEmail(), currentAuthEmailVerified(), serverStaffRole.value) == true
             )
 
-    /** Real staff panel access (OWNER or ADMIN). */
-    fun hasAdminPanelAccess(p: UserProfile? = profile.value): Boolean =
-        !isGuest && (hasOwnerPanelAccess(p) || p?.hasAdminPanelAccess(authEmail, authEmailVerified) == true)
+    /** Real staff panel access (OWNER or ADMIN) — NEVER hidden or reverted while profile loads. */
+    fun hasAdminPanelAccess(p: UserProfile? = effectiveProfileState.value): Boolean =
+        !isGuest && (
+            hasOwnerPanelAccess(p) ||
+                canAccessAdminPanelState.value ||
+                serverStaffRole.value == PlayerRole.ADMIN.id ||
+                p?.hasAdminPanelAccess(currentAuthEmail(), currentAuthEmailVerified(), serverStaffRole.value) == true
+            )
 
     init {
-        if (!isGuest && firebaseUser != null) {
-            viewModelScope.launch { repository.ensureUserProfile(firebaseUser) }
+        if (isGuest) {
+            viewModelScope.launch {
+                guestStorageLock.withLock {
+                    if (!guestMutatedBeforeLoad) {
+                        val savedProfile = runCatching { prefsRepository.loadGuestProfile() }.getOrNull()
+                        if (savedProfile != null) {
+                            _guestProfile.value = savedProfile
+                        }
+                        val savedHistory = runCatching { prefsRepository.loadGuestHistory() }.getOrDefault(emptyList())
+                        if (savedHistory.isNotEmpty()) {
+                            _guestHistory.value = savedHistory
+                        }
+                    }
+                }
+            }
+        } else if (firebaseUser != null) {
+            viewModelScope.launch {
+                val res = repository.ensureUserProfile(firebaseUser)
+                if (res.isFailure && _cachedProfile.value == null) {
+                    _isProfileLoading.value = false
+                }
+            }
         }
         viewModelScope.launch {
             controlConfig.collect { cfg ->
@@ -381,15 +540,100 @@ class CyberclubViewModel(
         }
     }
 
+    fun todayKey(): String = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
+
+    fun currentWeekKey(): String {
+        val cal = java.util.Calendar.getInstance(Locale.US)
+        return "${cal.get(java.util.Calendar.YEAR)}-W${cal.get(java.util.Calendar.WEEK_OF_YEAR)}"
+    }
+
     private fun updateMissionProgress(p: UserProfile) {
+        val today = todayKey()
+        val curWeek = currentWeekKey()
+        val isNewDay = p.missionResetDay.isNotBlank() && p.missionResetDay != today
+        val isNewWeek = p.missionResetWeek.isNotBlank() && p.missionResetWeek != curWeek
+
+        val baseClaimed = if (isNewDay || isNewWeek) {
+            p.claimedMissions.filter { mId ->
+                val m = GameCatalog.defaultMissions.firstOrNull { it.id == mId }
+                if (isNewDay && m?.isDaily == true) false
+                else if (isNewWeek && m?.isDaily == false) false
+                else true
+            }
+        } else {
+            p.claimedMissions
+        }
+
+        val effectiveMatches = if (isNewDay) 0L else p.matchesPlayed
+        val effectiveKills = if (isNewDay) 0L else p.kills
+        val effectiveWins = if (isNewDay) 0L else p.wins
+
         _missions.value = GameCatalog.defaultMissions.map { m ->
-            when (m.id) {
-                "m_d1" -> m.copy(progress = p.matchesPlayed.toInt().coerceAtMost(m.goal))
-                "m_d2" -> m.copy(progress = p.kills.toInt().coerceAtMost(m.goal))
-                "m_w1" -> m.copy(progress = (p.matchesPlayed.toInt() * 2).coerceAtMost(m.goal))
-                "m_w2" -> m.copy(progress = p.matchesPlayed.toInt().coerceAtMost(m.goal))
-                "m_p1" -> m.copy(progress = p.wins.toInt().coerceAtMost(m.goal))
-                else -> m
+            val prog = when (m.id) {
+                "m_d1" -> effectiveMatches.toInt().coerceAtMost(m.goal)
+                "m_d2" -> effectiveKills.toInt().coerceAtMost(m.goal)
+                "m_w1" -> (effectiveMatches.toInt() * 2).coerceAtMost(m.goal)
+                "m_w2" -> effectiveMatches.toInt().coerceAtMost(m.goal)
+                "m_p1" -> effectiveWins.toInt().coerceAtMost(m.goal)
+                else -> m.goal
+            }
+            m.copy(progress = prog)
+        }
+
+        if (isGuest && (isNewDay || isNewWeek)) {
+            updateGuestProfile { cur ->
+                cur.copy(
+                    claimedMissions = baseClaimed,
+                    missionResetDay = today,
+                    missionResetWeek = curWeek
+                )
+            }
+        } else if (!isGuest && (isNewDay || isNewWeek)) {
+            viewModelScope.launch {
+                runCatching {
+                    v3Repository.updateMissionResetState(baseClaimed, today, curWeek)
+                }
+            }
+        }
+    }
+
+    fun claimMission(mission: SeasonMission, onDone: (String) -> Unit) {
+        val p = profile.value ?: return
+        if (mission.id in p.claimedMissions) {
+            onDone("Misión ya reclamada.")
+            return
+        }
+        if (mission.progress < mission.goal) {
+            onDone("Aún no has completado el objetivo de la misión.")
+            return
+        }
+
+        if (isGuest) {
+            updateGuestProfile { cur ->
+                cur.copy(
+                    claimedMissions = (cur.claimedMissions + mission.id).distinct(),
+                    coins = cur.coins + mission.rewardCoins,
+                    diamonds = cur.diamonds + mission.rewardDiamonds,
+                    battlePassXp = cur.battlePassXp + mission.xpReward
+                )
+            }
+            audioEngine.playRewardClaim()
+            onDone("¡Misión reclamada: +${mission.rewardCoins}M / +${mission.rewardDiamonds}D / +${mission.xpReward} XP!")
+            return
+        }
+
+        viewModelScope.launch {
+            val res = v3Repository.claimMission(
+                missionId = mission.id,
+                coins = mission.rewardCoins,
+                diamonds = mission.rewardDiamonds,
+                xp = mission.xpReward
+            )
+            if (res.isSuccess) {
+                audioEngine.playRewardClaim()
+                onDone("¡Misión reclamada: +${mission.rewardCoins}M / +${mission.rewardDiamonds}D / +${mission.xpReward} XP!")
+            } else {
+                onDone(res.exceptionOrNull()?.message ?: "No se pudo reclamar la misión.")
             }
         }
     }
@@ -416,7 +660,11 @@ class CyberclubViewModel(
         audioEngine.playUiClick()
         _combatEngine.value = null
         activeTournamentRound = null
+        isTournamentSession = false
+        _isTournamentMatch.value = false
         lastLaunchedConfig = null
+        currentMatchSubmission = null
+        _matchRewardSaveState.value = MatchRewardSaveState.Idle
         currentInput = PlayerInputState()
         _screen.value = AppScreen.LOBBY
     }
@@ -445,7 +693,7 @@ class CyberclubViewModel(
         audioEngine.playUiClick()
         _localCharacter.value = characterId
         if (isGuest) {
-            _guestProfile.update { it.copy(selectedCharacterId = characterId.id) }
+            updateGuestProfile { it.copy(selectedCharacterId = characterId.id) }
         } else {
             viewModelScope.launch { repository.updateLoadoutSelection(characterId.id, _localWeaponId.value) }
         }
@@ -455,7 +703,7 @@ class CyberclubViewModel(
         audioEngine.playUiClick()
         _localWeaponId.value = weaponId
         if (isGuest) {
-            _guestProfile.update { it.copy(selectedWeaponId = weaponId) }
+            updateGuestProfile { it.copy(selectedWeaponId = weaponId) }
         } else {
             viewModelScope.launch { repository.updateLoadoutSelection(_localCharacter.value.id, weaponId) }
         }
@@ -466,7 +714,7 @@ class CyberclubViewModel(
         val safeSkin = GameCatalog.normalizeSkinId(skinId)
         _localSkinId.value = safeSkin
         if (isGuest) {
-            _guestProfile.update { it.copy(selectedSkinId = safeSkin) }
+            updateGuestProfile { it.copy(selectedSkinId = safeSkin) }
         } else {
             viewModelScope.launch { v3Repository.updateCosmeticSelection(safeSkin, _localEmoteId.value) }
         }
@@ -476,7 +724,7 @@ class CyberclubViewModel(
         audioEngine.playUiClick()
         _localEmoteId.value = emoteId
         if (isGuest) {
-            _guestProfile.update { it.copy(selectedEmoteId = emoteId) }
+            updateGuestProfile { it.copy(selectedEmoteId = emoteId) }
         } else {
             viewModelScope.launch { v3Repository.updateCosmeticSelection(_localSkinId.value, emoteId) }
         }
@@ -486,7 +734,7 @@ class CyberclubViewModel(
         audioEngine.playUiClick()
         _localGliderId.value = gliderId
         if (isGuest) {
-            _guestProfile.update { it.copy(selectedGliderId = gliderId) }
+            updateGuestProfile { it.copy(selectedGliderId = gliderId) }
         } else {
             viewModelScope.launch { v3Repository.updateBrLoadout(gliderId, _localBackpackId.value, _localAttachments.value) }
         }
@@ -496,7 +744,7 @@ class CyberclubViewModel(
         audioEngine.playUiClick()
         _localBackpackId.value = backpackId
         if (isGuest) {
-            _guestProfile.update { it.copy(selectedBackpackId = backpackId) }
+            updateGuestProfile { it.copy(selectedBackpackId = backpackId) }
         } else {
             viewModelScope.launch { v3Repository.updateBrLoadout(_localGliderId.value, backpackId, _localAttachments.value) }
         }
@@ -514,7 +762,7 @@ class CyberclubViewModel(
         }
         _localAttachments.value = next
         if (isGuest) {
-            _guestProfile.update { it.copy(equippedAttachments = next) }
+            updateGuestProfile { it.copy(equippedAttachments = next) }
         } else {
             viewModelScope.launch { v3Repository.updateBrLoadout(_localGliderId.value, _localBackpackId.value, next) }
         }
@@ -524,7 +772,7 @@ class CyberclubViewModel(
         audioEngine.playUiClick()
         _localPetId.value = petId
         if (isGuest) {
-            _guestProfile.update { it.copy(selectedPetId = petId) }
+            updateGuestProfile { it.copy(selectedPetId = petId) }
         } else {
             viewModelScope.launch {
                 v3Repository.updateEvolutionProfile(petId, _localTitleId.value, _localFrameId.value, _localShowcaseSkins.value)
@@ -536,7 +784,7 @@ class CyberclubViewModel(
         audioEngine.playUiClick()
         _localTitleId.value = titleId
         if (isGuest) {
-            _guestProfile.update { it.copy(selectedTitleId = titleId) }
+            updateGuestProfile { it.copy(selectedTitleId = titleId) }
         } else {
             viewModelScope.launch {
                 v3Repository.updateEvolutionProfile(_localPetId.value, titleId, _localFrameId.value, _localShowcaseSkins.value)
@@ -548,7 +796,7 @@ class CyberclubViewModel(
         audioEngine.playUiClick()
         _localFrameId.value = frameId
         if (isGuest) {
-            _guestProfile.update { it.copy(selectedFrameId = frameId) }
+            updateGuestProfile { it.copy(selectedFrameId = frameId) }
         } else {
             viewModelScope.launch {
                 v3Repository.updateEvolutionProfile(_localPetId.value, _localTitleId.value, frameId, _localShowcaseSkins.value)
@@ -568,7 +816,7 @@ class CyberclubViewModel(
         }
         _localShowcaseSkins.value = next
         if (isGuest) {
-            _guestProfile.update { it.copy(showcaseSkins = next) }
+            updateGuestProfile { it.copy(showcaseSkins = next) }
         } else {
             viewModelScope.launch {
                 v3Repository.updateEvolutionProfile(_localPetId.value, _localTitleId.value, _localFrameId.value, next)
@@ -584,6 +832,9 @@ class CyberclubViewModel(
         audioEngine.playUiClick()
         _tournamentRoundIndex.value = 0
         _tournamentChampion.value = false
+        activeTournamentRound = null
+        isTournamentSession = false
+        _isTournamentMatch.value = false
     }
 
     fun setGraphicsQuality(quality: GraphicsQuality) {
@@ -612,6 +863,8 @@ class CyberclubViewModel(
 
     fun startMatch() {
         activeTournamentRound = null
+        isTournamentSession = false
+        _isTournamentMatch.value = false
         launchMatchInternal(
             mode = _selectedMode.value,
             mapId = _selectedMap.value,
@@ -624,6 +877,8 @@ class CyberclubViewModel(
     fun startPrivateMatch(config: CustomRoomConfig) {
         _customRoomConfig.value = config
         activeTournamentRound = null
+        isTournamentSession = false
+        _isTournamentMatch.value = false
         _selectedMode.value = config.mode
         _selectedMap.value = config.mapId
         launchMatchInternal(
@@ -638,6 +893,8 @@ class CyberclubViewModel(
     fun startTournamentMatch(roundIdx: Int) {
         val round = EvolutionCatalog.tournamentRounds.getOrNull(roundIdx.coerceIn(0, 2)) ?: return
         activeTournamentRound = round
+        isTournamentSession = true
+        _isTournamentMatch.value = true
         val room = CustomRoomConfig(
             roomName = round.title,
             mapId = round.mapId,
@@ -658,12 +915,19 @@ class CyberclubViewModel(
     }
 
     fun replayLastMatch() {
-        val tourRound = activeTournamentRound
+        if (isTournamentSession) {
+            if (_tournamentChampion.value) {
+                _tournamentRoundIndex.value = 0
+                _tournamentChampion.value = false
+            }
+            startTournamentMatch(_tournamentRoundIndex.value)
+            return
+        }
         val custom = lastLaunchedConfig
-        when {
-            tourRound != null -> startTournamentMatch(_tournamentRoundIndex.value)
-            custom != null -> startPrivateMatch(custom)
-            else -> startMatch()
+        if (custom != null) {
+            startPrivateMatch(custom)
+        } else {
+            startMatch()
         }
     }
 
@@ -685,6 +949,11 @@ class CyberclubViewModel(
             return
         }
         lastLaunchedConfig = customConfig
+        currentMatchSubmission = null
+        _matchRewardSaveState.value = MatchRewardSaveState.Idle
+        matchSaveInFlight.set(false)
+        val matchEndHandled = java.util.concurrent.atomic.AtomicBoolean(false)
+
         audioEngine.stopLobbyMusic()
         audioEngine.playUiClick()
         val cfg = controlConfig.value
@@ -716,12 +985,28 @@ class CyberclubViewModel(
             onFootstepEvent = { audioEngine.playFootstep() }
             onExplosionEvent = { audioEngine.playExplosion() }
             onMatchEndEvent = { result ->
-                if (result.victory) audioEngine.playVictory() else audioEngine.playDefeat()
-                _lastResult.value = result
-                val completedRound = activeTournamentRound
-                viewModelScope.launch {
-                    recordMatchOutcomeLocallyOrCloud(result, completedRound)
-                    _screen.value = AppScreen.RESULTS
+                if (matchEndHandled.compareAndSet(false, true)) {
+                    val completedRound = activeTournamentRound
+                    activeTournamentRound = null
+                    _lastResult.value = result
+                    if (MatchRewardPolicy.isTraining(result.mode)) {
+                        currentMatchSubmission = null
+                        _matchRewardSaveState.value = MatchRewardSaveState.TrainingNoReward
+                        _screen.value = AppScreen.RESULTS
+                    } else {
+                        if (result.victory) audioEngine.playVictory() else audioEngine.playDefeat()
+                        val submission = MatchSubmission(
+                            submissionId = "m_${System.currentTimeMillis()}_${UUID.randomUUID().toString().replace("-", "").take(10)}",
+                            result = result,
+                            completedRound = completedRound
+                        )
+                        currentMatchSubmission = submission
+                        _matchRewardSaveState.value = MatchRewardSaveState.Saving
+                        _screen.value = AppScreen.RESULTS
+                        viewModelScope.launch {
+                            executeMatchSubmission(submission)
+                        }
+                    }
                 }
             }
         }
@@ -731,70 +1016,144 @@ class CyberclubViewModel(
         _screen.value = AppScreen.COMBAT
     }
 
-    private suspend fun recordMatchOutcomeLocallyOrCloud(result: MatchResult, completedRound: TournamentRoundDef?) {
-        if (isGuest) {
-            _guestProfile.update { cur ->
-                val isDuel = result.mode == GameMode.DUEL_1V1 || result.mode == GameMode.DUEL_2V2
-                val nextWeapons = cur.weaponKillsMap.toMutableMap()
-                result.weaponKills.forEach { (wId, cnt) ->
-                    nextWeapons[wId] = (nextWeapons[wId] ?: 0L) + cnt.toLong()
-                }
-                val nextChars = cur.characterWinsMap.toMutableMap()
-                if (result.victory) {
-                    nextChars[result.characterIdUsed.id] = (nextChars[result.characterIdUsed.id] ?: 0L) + 1L
-                }
-                val nextMaps = (cur.mapsPlayed + result.mapId.name).distinct()
-                val tourWinInc = if (completedRound != null && result.victory && completedRound.roundIndex == 2) 1L else 0L
-                val extraCoins = if (completedRound != null && result.victory) completedRound.rewardCoins else 0L
-                val extraDia = if (completedRound != null && result.victory) completedRound.rewardDiamonds else 0L
-                val extraXp = if (completedRound != null && result.victory) completedRound.rewardXp else 0L
-                cur.copy(
-                    kills = cur.kills + result.kills.toLong(),
-                    wins = cur.wins + if (result.victory) 1L else 0L,
-                    matchesPlayed = cur.matchesPlayed + 1L,
-                    xp = cur.xp + result.xpEarned.coerceAtLeast(0L) + extraXp,
-                    battlePassXp = cur.battlePassXp + (result.xpEarned * 0.85).toLong().coerceAtLeast(0L),
-                    rankPoints = (cur.rankPoints + result.rpDelta).coerceAtLeast(0L),
-                    duelRankPoints = if (isDuel) (cur.duelRankPoints + result.rpDelta).coerceAtLeast(0L) else cur.duelRankPoints,
-                    coins = cur.coins + result.coinsEarned.coerceAtLeast(0L) + extraCoins,
-                    diamonds = cur.diamonds + extraDia,
-                    tournamentsWon = cur.tournamentsWon + tourWinInc,
-                    weaponKillsMap = nextWeapons,
-                    characterWinsMap = nextChars,
-                    mapsPlayed = nextMaps
-                )
-            }
-            _guestHistory.update { list ->
-                val record = MatchHistoryRecord(
-                    id = "local_${System.currentTimeMillis()}",
-                    mode = result.mode.name,
-                    mapId = result.mapId.name,
-                    victory = result.victory,
-                    kills = result.kills.toLong(),
-                    deaths = result.deaths.toLong(),
-                    damage = result.damage.toLong(),
-                    accuracyPct = result.accuracyPct.toLong(),
-                    roundsWon = result.roundsWon.toLong(),
-                    roundsLost = result.roundsLost.toLong(),
-                    durationSec = result.durationSec.toLong(),
-                    placement = result.placement.toLong(),
-                    rpDelta = result.rpDelta,
-                    createdAt = Timestamp.now()
-                )
-                (listOf(record) + list).take(20)
-            }
-        } else {
-            repository.recordMatchResult(result)
-            if (completedRound != null && result.victory) {
-                v3Repository.recordTournamentRoundWin(
-                    coins = completedRound.rewardCoins,
-                    diamonds = completedRound.rewardDiamonds,
-                    xp = completedRound.rewardXp,
-                    isFinalChampion = completedRound.roundIndex == 2
-                )
-            }
+    fun retrySaveLastMatchRewards() {
+        val submission = currentMatchSubmission ?: return
+        if (MatchRewardPolicy.isTraining(submission.result.mode)) {
+            _matchRewardSaveState.value = MatchRewardSaveState.TrainingNoReward
+            return
         }
-        if (completedRound != null) {
+        if (_matchRewardSaveState.value is MatchRewardSaveState.Saved) return
+        if (matchSaveInFlight.get()) return
+        audioEngine.playUiClick()
+        _matchRewardSaveState.value = MatchRewardSaveState.Saving
+        viewModelScope.launch {
+            executeMatchSubmission(submission)
+        }
+    }
+
+    private suspend fun executeMatchSubmission(submission: MatchSubmission) {
+        if (MatchRewardPolicy.isTraining(submission.result.mode)) {
+            _matchRewardSaveState.value = MatchRewardSaveState.TrainingNoReward
+            return
+        }
+        if (_matchRewardSaveState.value is MatchRewardSaveState.Saved) return
+        if (!matchSaveInFlight.compareAndSet(false, true)) return
+        try {
+            val result = submission.result
+            val completedRound = submission.completedRound
+            val totals = MatchRewardPolicy.computeTotals(result, completedRound)
+            if (!totals.shouldPersist) {
+                _matchRewardSaveState.value = MatchRewardSaveState.TrainingNoReward
+                return
+            }
+
+            if (isGuest) {
+                var appliedRp = 0L
+                var nextRpOut = _guestProfile.value.rankPoints.coerceAtLeast(0L)
+                if (!submission.savedLocally) {
+                    guestMutatedBeforeLoad = true
+                    _guestProfile.update { cur ->
+                        val (nextRp, deltaApplied) = MatchRewardPolicy.clampRankPoints(cur.rankPoints, totals.rawRpDelta)
+                        val (nextDuelRp, _) = MatchRewardPolicy.clampRankPoints(cur.duelRankPoints, totals.rawRpDelta)
+                        appliedRp = deltaApplied
+                        nextRpOut = nextRp
+                        val nextWeapons = cur.weaponKillsMap.toMutableMap()
+                        result.weaponKills.forEach { (wId, cnt) ->
+                            if (wId.isNotBlank() && cnt > 0) {
+                                nextWeapons[wId] = (nextWeapons[wId] ?: 0L) + cnt.toLong()
+                            }
+                        }
+                        val nextChars = cur.characterWinsMap.toMutableMap()
+                        if (result.victory) {
+                            nextChars[result.characterIdUsed.id] = (nextChars[result.characterIdUsed.id] ?: 0L) + 1L
+                        }
+                        val nextMaps = (cur.mapsPlayed + result.mapId.name).distinct()
+                        val nextTitles = if (totals.isFinalChampion && "title_champion" !in cur.unlockedTitles) {
+                            cur.unlockedTitles + "title_champion"
+                        } else cur.unlockedTitles
+                        val nextFrames = if (totals.isFinalChampion && "frame_starlight" !in cur.unlockedFrames) {
+                            cur.unlockedFrames + "frame_starlight"
+                        } else cur.unlockedFrames
+                        cur.copy(
+                            kills = cur.kills + totals.killsInc,
+                            wins = cur.wins + totals.winInc,
+                            matchesPlayed = cur.matchesPlayed + 1L,
+                            xp = cur.xp + totals.xpAdded,
+                            battlePassXp = cur.battlePassXp + totals.battlePassXpAdded,
+                            rankPoints = nextRp,
+                            duelRankPoints = if (totals.isDuel) nextDuelRp else cur.duelRankPoints,
+                            coins = cur.coins + totals.coinsAdded,
+                            diamonds = cur.diamonds + totals.diamondsAdded,
+                            tournamentsWon = cur.tournamentsWon + (if (totals.isFinalChampion) 1L else 0L),
+                            unlockedTitles = nextTitles,
+                            unlockedFrames = nextFrames,
+                            weaponKillsMap = nextWeapons,
+                            characterWinsMap = nextChars,
+                            mapsPlayed = nextMaps
+                        )
+                    }
+                    _guestHistory.update { list ->
+                        val record = MatchHistoryRecord(
+                            id = submission.submissionId,
+                            mode = result.mode.name,
+                            mapId = result.mapId.name,
+                            victory = result.victory,
+                            kills = result.kills.toLong(),
+                            deaths = result.deaths.toLong(),
+                            damage = result.damage.toLong(),
+                            accuracyPct = result.accuracyPct.toLong(),
+                            roundsWon = result.roundsWon.toLong(),
+                            roundsLost = result.roundsLost.toLong(),
+                            durationSec = result.durationSec.toLong(),
+                            placement = result.placement.toLong(),
+                            rpDelta = appliedRp,
+                            createdAt = Timestamp.now()
+                        )
+                        (listOf(record) + list).take(20)
+                    }
+                    persistGuestStateToDisk(saveProfile = true, saveHistory = true)
+                    submission.savedLocally = true
+                }
+                finalizeTournamentAndReplay(submission)
+                _matchRewardSaveState.value = MatchRewardSaveState.Saved(
+                    outcome = MatchSaveOutcome(
+                        xpAdded = totals.xpAdded,
+                        battlePassXpAdded = totals.battlePassXpAdded,
+                        coinsAdded = totals.coinsAdded,
+                        diamondsAdded = totals.diamondsAdded,
+                        appliedRpDelta = appliedRp,
+                        newRankPoints = nextRpOut
+                    ),
+                    isCloud = false
+                )
+            } else {
+                val cloudRes = repository.recordMatchResultIdempotent(
+                    submissionId = submission.submissionId,
+                    result = result,
+                    completedRound = completedRound
+                )
+                val outcome = cloudRes.getOrNull()
+                if (cloudRes.isSuccess && outcome != null) {
+                    finalizeTournamentAndReplay(submission)
+                    _matchRewardSaveState.value = MatchRewardSaveState.Saved(
+                        outcome = outcome,
+                        isCloud = true
+                    )
+                } else {
+                    val errMsg = cloudRes.exceptionOrNull()?.message
+                        ?: "No se pudo confirmar el guardado en Firebase. Pulsa Reintentar."
+                    _matchRewardSaveState.value = MatchRewardSaveState.Error(errMsg)
+                }
+            }
+        } finally {
+            matchSaveInFlight.set(false)
+        }
+    }
+
+    private suspend fun finalizeTournamentAndReplay(submission: MatchSubmission) {
+        val result = submission.result
+        val completedRound = submission.completedRound
+        if (!submission.tournamentAdvanced && completedRound != null) {
             if (result.victory) {
                 if (completedRound.roundIndex < 2) {
                     _tournamentRoundIndex.value = completedRound.roundIndex + 1
@@ -802,21 +1161,24 @@ class CyberclubViewModel(
                     _tournamentChampion.value = true
                 }
             }
-            activeTournamentRound = null
+            submission.tournamentAdvanced = true
         }
-        val chDef = GameCatalog.character(result.characterIdUsed)
-        val replay = MatchReplayRecord(
-            id = "rep_${System.currentTimeMillis()}",
-            modeLabel = result.mode.shortLabel,
-            mapLabel = result.mapId.label,
-            characterName = chDef.name,
-            victory = result.victory,
-            kills = result.kills,
-            damage = result.damage,
-            durationSec = result.durationSec,
-            events = result.replayEvents
-        )
-        runCatching { prefsRepository.saveMatchReplay(replay) }
+        if (!submission.replaySaved) {
+            val chDef = GameCatalog.character(result.characterIdUsed)
+            val replay = MatchReplayRecord(
+                id = "rep_${submission.submissionId}",
+                modeLabel = result.mode.shortLabel,
+                mapLabel = result.mapId.label,
+                characterName = chDef.name,
+                victory = result.victory,
+                kills = result.kills,
+                damage = result.damage,
+                durationSec = result.durationSec,
+                events = result.replayEvents
+            )
+            runCatching { prefsRepository.saveMatchReplay(replay) }
+            submission.replaySaved = true
+        }
     }
 
     fun finishTrainingOrExitMatch(toResults: Boolean) {
@@ -824,9 +1186,26 @@ class CyberclubViewModel(
         if (toResults && eng != null) {
             val res = eng.exitTrainingToResults()
             _lastResult.value = res
-            viewModelScope.launch { recordMatchOutcomeLocallyOrCloud(res, null) }
+            currentMatchSubmission = null
             _combatEngine.value = null
-            _screen.value = AppScreen.RESULTS
+            if (MatchRewardPolicy.isTraining(res.mode)) {
+                _matchRewardSaveState.value = MatchRewardSaveState.TrainingNoReward
+                _screen.value = AppScreen.RESULTS
+            } else {
+                val completedRound = activeTournamentRound
+                activeTournamentRound = null
+                val submission = MatchSubmission(
+                    submissionId = "m_${System.currentTimeMillis()}_${UUID.randomUUID().toString().replace("-", "").take(10)}",
+                    result = res,
+                    completedRound = completedRound
+                )
+                currentMatchSubmission = submission
+                _matchRewardSaveState.value = MatchRewardSaveState.Saving
+                _screen.value = AppScreen.RESULTS
+                viewModelScope.launch {
+                    executeMatchSubmission(submission)
+                }
+            }
         } else {
             backToLobby()
         }
@@ -836,8 +1215,6 @@ class CyberclubViewModel(
     fun clearStatusBanner() { _statusBanner.value = null }
 
     // --- V4.0 DAILY REWARDS, BATTLE PASS, ACHIEVEMENTS, RANKING ---
-
-    fun todayKey(): String = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
 
     fun claimDailyReward(onDone: (String) -> Unit) {
         val p = profile.value ?: return
@@ -850,7 +1227,7 @@ class CyberclubViewModel(
             val nextStreak = if (p.lastDailyClaimDay.isBlank()) 1L else p.loginStreak + 1L
             val coins = 120L + (nextStreak.coerceIn(1, 7) * 35L)
             val diamonds = if (nextStreak % 7L == 0L) 30L else 5L
-            _guestProfile.update {
+            updateGuestProfile {
                 it.copy(coins = it.coins + coins, diamonds = it.diamonds + diamonds, loginStreak = nextStreak, lastDailyClaimDay = today)
             }
             audioEngine.playRewardClaim()
@@ -874,9 +1251,9 @@ class CyberclubViewModel(
             val cur = _guestProfile.value
             if (cur.battlePassPremium) { onDone("Ya tienes el Pase Premium."); return }
             if (cur.diamonds < cost) { onDone("Necesitas $cost diamantes."); return }
-            _guestProfile.update { it.copy(diamonds = it.diamonds - cost, battlePassPremium = true) }
+            updateGuestProfile { it.copy(diamonds = it.diamonds - cost, battlePassPremium = true) }
             audioEngine.playShopBuy()
-            onDone("¡Pase Premium desbloqueado (-$cost ◆, modo local)!")
+            onDone("¡Pase Premium desbloqueado (-$cost ◆, guardado local)!")
             return
         }
         viewModelScope.launch {
@@ -900,7 +1277,7 @@ class CyberclubViewModel(
             if (tier.level.toLong() in claimed) { onDone("Nivel ya reclamado."); return }
             val addCoins = if (isPremium) tier.premiumCoins else tier.freeCoins
             val addDia = if (isPremium) tier.premiumDiamonds else tier.freeDiamonds
-            _guestProfile.update { cur ->
+            updateGuestProfile { cur ->
                 cur.copy(
                     coins = cur.coins + addCoins,
                     diamonds = cur.diamonds + addDia,
@@ -912,7 +1289,7 @@ class CyberclubViewModel(
                 )
             }
             audioEngine.playRewardClaim()
-            onDone("Nivel ${tier.level} reclamado (local).")
+            onDone("Nivel ${tier.level} reclamado y guardado en este dispositivo.")
             return
         }
         viewModelScope.launch {
@@ -930,7 +1307,7 @@ class CyberclubViewModel(
         if (isGuest) {
             val p = _guestProfile.value
             if (ach.id in p.claimedAchievements) { onDone("Logro ya reclamado."); return }
-            _guestProfile.update { cur ->
+            updateGuestProfile { cur ->
                 cur.copy(
                     claimedAchievements = cur.claimedAchievements + ach.id,
                     coins = cur.coins + ach.rewardCoins,
@@ -1047,7 +1424,7 @@ class CyberclubViewModel(
                 onDone("Ya posees ${item.name} en tu inventario local.")
                 return
             }
-            _guestProfile.update {
+            updateGuestProfile {
                 it.copy(
                     coins = it.coins - coinCost,
                     diamonds = it.diamonds - diaCost,
@@ -1064,7 +1441,7 @@ class CyberclubViewModel(
                 )
             }
             audioEngine.playShopBuy()
-            onDone("¡Comprado en modo local! ${item.name} (no sincronizado en la nube).")
+            onDone("¡Comprado en modo local! ${item.name} (guardado en este dispositivo).")
             return
         }
         viewModelScope.launch {
@@ -1099,7 +1476,7 @@ class CyberclubViewModel(
                 onDone("No tienes suficientes ${if (payWithDiamonds) "diamantes" else "monedas"}.")
                 return
             }
-            _guestProfile.update {
+            updateGuestProfile {
                 if (payWithDiamonds) it.copy(diamonds = it.diamonds - req.cost)
                 else it.copy(coins = it.coins - req.cost)
             }
@@ -1131,22 +1508,40 @@ class CyberclubViewModel(
         excludedIds: List<String>,
         onDone: (com.example.ui.screens.RoyaleSpinResult?) -> Unit
     ) {
+        if (!royaleSpinInFlight.compareAndSet(false, true)) {
+            return
+        }
         val banner = com.example.ui.screens.DEFAULT_ROYALE_BANNERS.firstOrNull { it.id == bannerId }
         if (banner == null) {
-            onDone(null)
+            royaleSpinInFlight.set(false)
+            onDone(com.example.ui.screens.RoyaleSpinResult(bannerId, emptyList(), "Ruleta no encontrada ($bannerId).", isError = true))
             return
         }
         val cost = if (count >= 5) banner.fiveSpinCostDiamonds else banner.spinCostDiamonds
-        val currentDiamonds = profile.value?.diamonds ?: 0L
-        if (currentDiamonds < cost) {
-            _statusBanner.value = "Necesitas $cost diamantes para girar."
-            onDone(null)
+        val loadedProfile = effectiveProfileState.value
+        if (!isGuest && loadedProfile == null) {
+            val msg = "Tu perfil todavía está cargando desde Firebase. Intenta de nuevo en un momento."
+            _statusBanner.value = msg
+            royaleSpinInFlight.set(false)
+            onDone(com.example.ui.screens.RoyaleSpinResult(bannerId, emptyList(), msg, isError = true))
             return
         }
-        val excludedSet = excludedIds.toSet()
+        if (loadedProfile != null && loadedProfile.diamonds < cost) {
+            val msg = "Necesitas $cost diamantes para girar (tienes ${loadedProfile.diamonds})."
+            _statusBanner.value = msg
+            royaleSpinInFlight.set(false)
+            onDone(com.example.ui.screens.RoyaleSpinResult(bannerId, emptyList(), msg, isError = true))
+            return
+        }
+
+        val cloudExcluded = loadedProfile?.royaleExcludedByBanner?.get(bannerId).orEmpty()
+        val cloudWon = loadedProfile?.royaleWonIds.orEmpty()
+        val alreadyOwned = com.example.ui.screens.RoyaleRewardCatalog.ownedPrizeIds(loadedProfile)
+        val excludedSet = (excludedIds + cloudExcluded + cloudWon + alreadyOwned).toSet()
         val candidatePool = banner.prizes.filter { it.id !in excludedSet }.toMutableList()
         if (candidatePool.isEmpty()) {
-            onDone(null)
+            royaleSpinInFlight.set(false)
+            onDone(com.example.ui.screens.RoyaleSpinResult(bannerId, emptyList(), "Ya obtuviste todos los premios. Pulsa REINICIAR.", isError = true))
             return
         }
 
@@ -1179,49 +1574,170 @@ class CyberclubViewModel(
 
         var bonusCoins = 0L
         var bonusDiamonds = 0L
-        val coinRegex = Regex("""(\d+)\s*Monedas""", RegexOption.IGNORE_CASE)
-        val gemRegex = Regex("""(\d+)\s*Gemas""", RegexOption.IGNORE_CASE)
+        val tier5Updates = mutableMapOf<String, MutableList<String>>()
+        val tier4Updates = mutableMapOf<String, MutableList<String>>()
         drawn.forEach { p ->
-            coinRegex.find(p.label)?.groupValues?.getOrNull(1)?.toLongOrNull()?.let { bonusCoins += it }
-            gemRegex.find(p.label)?.groupValues?.getOrNull(1)?.toLongOrNull()?.let { bonusDiamonds += it }
+            val reward = com.example.ui.screens.RoyaleRewardCatalog.rewardFor(p.id)
+            if (reward != null) {
+                bonusCoins += reward.bonusCoins
+                bonusDiamonds += reward.bonusDiamonds
+                reward.tier5Items.forEach { (field, ids) ->
+                    tier5Updates.getOrPut(field) { mutableListOf() }.addAll(ids)
+                }
+                reward.tier4Items.forEach { (field, ids) ->
+                    tier4Updates.getOrPut(field) { mutableListOf() }.addAll(ids)
+                }
+            }
         }
+        val cleanTier5Updates = tier5Updates.mapValues { (_, list) -> list.distinct() }
+        val cleanTier4Updates = tier4Updates.mapValues { (_, list) -> list.distinct() }
 
+        val wonIds = drawn.map { it.id }
+        val prizeNames = drawn.joinToString(", ") { p ->
+            val conv = com.example.ui.screens.RoyaleRewardCatalog.conversionLabel(p.id)
+            if (conv != null) "${p.label} ($conv)" else p.label
+        }
         val summary = if (drawn.size == 1) {
-            "¡Ganaste: ${drawn.first().label}! (-$cost ◆)"
+            "¡Ganaste: $prizeNames! (-$cost ◆)"
         } else {
-            "¡Ganaste (${drawn.size}): ${drawn.joinToString(", ") { it.label }}! (-$cost ◆)"
+            "¡Ganaste (${drawn.size}): $prizeNames! (-$cost ◆)"
         }
         val result = com.example.ui.screens.RoyaleSpinResult(
             bannerId = bannerId,
-            prizeIds = drawn.map { it.id },
-            summary = summary
+            prizeIds = wonIds,
+            summary = summary,
+            isError = false
         )
 
         if (isGuest) {
-            _guestProfile.update { cur ->
+            updateGuestProfile { cur ->
+                val nextGliders = cleanTier5Updates["ownedGliders"]?.let { (cur.ownedGliders + it).distinct() } ?: cur.ownedGliders
+                val nextPacks = cleanTier5Updates["ownedBackpacks"]?.let { (cur.ownedBackpacks + it).distinct() } ?: cur.ownedBackpacks
+                val nextEmotes = cleanTier5Updates["ownedEmotes"]?.let { (cur.ownedEmotes + it).distinct() } ?: cur.ownedEmotes
+                val nextAcc = cleanTier5Updates["ownedAccessories"]?.let { (cur.ownedAccessories + it).distinct() } ?: cur.ownedAccessories
+                val nextFrames = cleanTier5Updates["unlockedFrames"]?.let { (cur.unlockedFrames + it).distinct() } ?: cur.unlockedFrames
+                val nextPets = cleanTier5Updates["ownedPets"]?.let { (cur.ownedPets + it).distinct() } ?: cur.ownedPets
+                val nextWeapons = cleanTier4Updates["ownedWeapons"]?.let { (cur.ownedWeapons + it).distinct() } ?: cur.ownedWeapons
+                val nextSkins = cleanTier4Updates["ownedSkins"]?.let { GameCatalog.normalizeOwnedSkins(cur.ownedSkins + it) } ?: cur.ownedSkins
                 cur.copy(
                     diamonds = (cur.diamonds - cost + bonusDiamonds).coerceAtLeast(0L),
-                    coins = (cur.coins + bonusCoins).coerceAtLeast(0L)
+                    coins = (cur.coins + bonusCoins).coerceAtLeast(0L),
+                    royaleWonIds = (cur.royaleWonIds + wonIds).distinct().takeLast(100),
+                    ownedGliders = nextGliders,
+                    ownedBackpacks = nextPacks,
+                    ownedEmotes = nextEmotes,
+                    ownedAccessories = nextAcc,
+                    unlockedFrames = nextFrames,
+                    ownedPets = nextPets,
+                    ownedWeapons = nextWeapons,
+                    ownedSkins = nextSkins
                 )
             }
             audioEngine.playShopBuy()
+            royaleSpinInFlight.set(false)
             onDone(result)
             return
         }
 
         viewModelScope.launch {
-            val res = v3Repository.spendDiamondsForRoyale(
-                diamondCost = cost,
-                prizeSummary = "Luck Royale (${banner.title}): ${drawn.joinToString(", ") { it.label }}",
-                bonusCoins = bonusCoins,
-                bonusDiamonds = bonusDiamonds
+            try {
+                val res = v3Repository.spendDiamondsForRoyale(
+                    diamondCost = cost,
+                    prizeSummary = "Luck Royale (${banner.title}): $prizeNames",
+                    wonPrizeIds = wonIds,
+                    grantedTier5Updates = cleanTier5Updates,
+                    grantedTier4Updates = cleanTier4Updates,
+                    bonusCoins = bonusCoins,
+                    bonusDiamonds = bonusDiamonds
+                )
+                if (res.isSuccess) {
+                    audioEngine.playShopBuy()
+                    onDone(result)
+                } else {
+                    val errMsg = v3Repository.formatFirestoreError(
+                        res.exceptionOrNull(),
+                        "No se pudo completar el giro en Firebase."
+                    )
+                    _statusBanner.value = errMsg
+                    onDone(
+                        com.example.ui.screens.RoyaleSpinResult(
+                            bannerId = bannerId,
+                            prizeIds = emptyList(),
+                            summary = errMsg,
+                            isError = true
+                        )
+                    )
+                }
+            } finally {
+                royaleSpinInFlight.set(false)
+            }
+        }
+    }
+
+    fun saveLuckRoyaleExclusions(
+        bannerId: String,
+        excludedIds: List<String>,
+        onDone: (String?) -> Unit = {}
+    ) {
+        val clean = excludedIds.distinct().take(2)
+        if (isGuest) {
+            updateGuestProfile { cur ->
+                val nextMap = cur.royaleExcludedByBanner.toMutableMap()
+                if (clean.isEmpty()) nextMap.remove(bannerId) else nextMap[bannerId] = clean
+                cur.copy(royaleExcludedByBanner = nextMap)
+            }
+            onDone(null)
+            return
+        }
+        viewModelScope.launch {
+            val res = v3Repository.saveRoyaleProgress(bannerId = bannerId, excludedIds = clean)
+            if (res.isSuccess) {
+                onDone(null)
+            } else {
+                val msg = v3Repository.formatFirestoreError(
+                    res.exceptionOrNull(),
+                    "No se pudo guardar la exclusión en Firebase."
+                )
+                onDone(msg)
+            }
+        }
+    }
+
+    fun resetLuckRoyaleBanner(
+        bannerId: String,
+        onDone: (String?) -> Unit = {}
+    ) {
+        val bannerPrizeIds = com.example.ui.screens.DEFAULT_ROYALE_BANNERS
+            .firstOrNull { it.id == bannerId }
+            ?.prizes
+            ?.map { it.id }
+            .orEmpty()
+        if (isGuest) {
+            updateGuestProfile { cur ->
+                val nextMap = cur.royaleExcludedByBanner.toMutableMap().apply { remove(bannerId) }
+                val removeSet = bannerPrizeIds.toSet()
+                cur.copy(
+                    royaleExcludedByBanner = nextMap,
+                    royaleWonIds = cur.royaleWonIds.filterNot { it in removeSet }
+                )
+            }
+            onDone(null)
+            return
+        }
+        viewModelScope.launch {
+            val res = v3Repository.saveRoyaleProgress(
+                bannerId = bannerId,
+                excludedIds = emptyList(),
+                clearBannerPrizeIds = bannerPrizeIds
             )
             if (res.isSuccess) {
-                audioEngine.playShopBuy()
-                onDone(result)
-            } else {
-                _statusBanner.value = res.exceptionOrNull()?.message ?: "No se pudo completar el giro."
                 onDone(null)
+            } else {
+                val msg = v3Repository.formatFirestoreError(
+                    res.exceptionOrNull(),
+                    "No se pudo reiniciar la ruleta en Firebase."
+                )
+                onDone(msg)
             }
         }
     }
@@ -1270,7 +1786,7 @@ class CyberclubViewModel(
         if (isGuest) {
             val clean = newName.trim()
             if (clean.length !in 3..20) { onDone("El nombre debe tener entre 3 y 20 caracteres."); return }
-            _guestProfile.update { it.copy(displayName = clean) }
+            updateGuestProfile { it.copy(displayName = clean) }
             onDone("Nombre local actualizado a $clean.")
             return
         }
@@ -1292,7 +1808,7 @@ class CyberclubViewModel(
 
     fun updateAvatar(base64: String?, onDone: (String) -> Unit) {
         if (isGuest) {
-            _guestProfile.update { it.copy(avatarBase64 = base64) }
+            updateGuestProfile { it.copy(avatarBase64 = base64) }
             onDone(if (base64 == null) "Avatar restaurado." else "Avatar actualizado localmente.")
             return
         }
@@ -1329,16 +1845,21 @@ class CyberclubViewModel(
     // --- OWNER / ADMIN STAFF ACTIONS ---
 
     fun switchOwnDisplayRole(displayRole: PlayerRole) {
-        val actor = profile.value ?: return
-        if (!hasOwnerPanelAccess(actor)) {
-            _adminState.value = _adminState.value.copy(statusMessage = "Solo el OWNER permanente puede cambiar su rol visual.")
+        if (!hasOwnerPanelAccess()) {
+            _adminState.value = _adminState.value.copy(statusMessage = "Solo un OWNER puede cambiar su rol visual.")
             return
         }
+        val actor = effectiveProfileState.value ?: UserProfile(
+            userId = uid,
+            displayName = firebaseDisplayNameFallback,
+            role = PlayerRole.OWNER.id,
+            permanentOwner = serverOwnerRegistry.value || isBootstrappedOwnerAuth()
+        )
         viewModelScope.launch {
             val res = v3Repository.setOwnDisplayRole(actor, displayRole)
             _adminState.value = _adminState.value.copy(
                 statusMessage = if (res.isSuccess) {
-                    "Rol visual cambiado a ${displayRole.label}. Tus permisos OWNER siguen bloqueados y activos permanentemente."
+                    "Rol visual cambiado a ${displayRole.label}. Tu rol real OWNER y permisos permanecen intactos."
                 } else "Error: ${res.exceptionOrNull()?.message}"
             )
         }
@@ -1385,14 +1906,31 @@ class CyberclubViewModel(
     }
 
     fun setRoleForSelected(role: PlayerRole) {
-        val actor = profile.value ?: return
+        val actor = effectiveProfileState.value ?: return
         val target = _adminState.value.selectedProfile ?: return
+        if (target.userId == uid) {
+            _adminState.value = _adminState.value.copy(
+                statusMessage = "No puedes cambiar tu propio rol desde Jugadores. Usa 'MI ROL VISUAL' arriba."
+            )
+            return
+        }
+        if (target.permanentOwner || target.roleEnum == PlayerRole.OWNER) {
+            _adminState.value = _adminState.value.copy(
+                statusMessage = "El rol de un OWNER está protegido y no se puede cambiar desde Jugadores."
+            )
+            return
+        }
+        if (!hasOwnerPanelAccess(actor)) {
+            _adminState.value = _adminState.value.copy(
+                statusMessage = "Solo un OWNER puede cambiar el rol de cuenta de otros jugadores."
+            )
+            return
+        }
         viewModelScope.launch {
             val res = v3Repository.setPlayerRole(actor, target.userId, target.displayName, role)
             _adminState.value = _adminState.value.copy(
                 statusMessage = if (res.isSuccess) {
-                    if (target.permanentOwner) "Rol VISUAL del OWNER actualizado a ${role.label} (permisos OWNER intactos)."
-                    else "Rol cambiado a ${role.label}."
+                    "Rol cambiado a ${role.label}."
                 } else "Error: ${res.exceptionOrNull()?.message}"
             )
             inspectPlayer(target.userId)
@@ -1401,7 +1939,7 @@ class CyberclubViewModel(
     }
 
     fun grantCurrencyToSelected(coins: Long, diamonds: Long) {
-        val actor = profile.value ?: return
+        val actor = effectiveProfileState.value ?: return
         val target = _adminState.value.selectedProfile ?: return
         viewModelScope.launch {
             val res = repository.grantCurrency(actor, target.userId, target.displayName, coins, diamonds)
@@ -1413,7 +1951,7 @@ class CyberclubViewModel(
     }
 
     fun grantCosmeticToSelected(skinId: String?, emoteId: String?) {
-        val actor = profile.value ?: return
+        val actor = effectiveProfileState.value ?: return
         val target = _adminState.value.selectedProfile ?: return
         viewModelScope.launch {
             val res = repository.grantCosmetic(actor, target.userId, target.displayName, skinId, emoteId)
@@ -1425,10 +1963,10 @@ class CyberclubViewModel(
     }
 
     fun setSuspendedForSelected(suspended: Boolean) {
-        val actor = profile.value ?: return
+        val actor = effectiveProfileState.value ?: return
         val target = _adminState.value.selectedProfile ?: return
-        if (target.permanentOwner && suspended) {
-            _adminState.value = _adminState.value.copy(statusMessage = "No se puede suspender al OWNER permanente.")
+        if (target.userId == uid || target.permanentOwner || target.roleEnum == PlayerRole.OWNER) {
+            _adminState.value = _adminState.value.copy(statusMessage = "No se puede suspender tu propia cuenta ni la de otro OWNER.")
             return
         }
         viewModelScope.launch {

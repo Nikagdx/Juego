@@ -283,6 +283,8 @@ fun ShopScreen(
     onBuyItem: ((ShopItem, Boolean, (String) -> Unit) -> Unit)? = null,
     onGiftItem: ((GiftItemRequest, (String) -> Unit) -> Unit)? = null,
     onSpinRoyale: ((bannerId: String, count: Int, excludedIds: List<String>, onDone: (RoyaleSpinResult?) -> Unit) -> Unit)? = null,
+    onSaveRoyaleExclusions: ((bannerId: String, excludedIds: List<String>, onDone: (String?) -> Unit) -> Unit)? = null,
+    onResetRoyaleBanner: ((bannerId: String, onDone: (String?) -> Unit) -> Unit)? = null,
     onBack: () -> Unit
 ) {
     BackHandler(onBack = onBack)
@@ -475,18 +477,14 @@ fun ShopScreen(
 
             when (viewMode) {
                 ShopViewMode.ROYALE -> {
-                    val ownedRoyaleIds = remember(profile) {
-                        buildSet {
-                            profile?.ownedSkins?.let(::addAll)
-                            profile?.ownedWeapons?.let(::addAll)
-                            profile?.ownedPets?.let(::addAll)
-                            profile?.ownedEmotes?.let(::addAll)
-                        }
-                    }
                     LuckRoyaleView(
                         diamondsBalance = profile?.diamonds ?: 0L,
-                        ownedIds = ownedRoyaleIds,
+                        ownedIds = RoyaleRewardCatalog.ownedPrizeIds(profile),
+                        savedWonIds = profile?.royaleWonIds?.toSet().orEmpty(),
+                        savedExcludedByBanner = profile?.royaleExcludedByBanner.orEmpty(),
                         onSpinRoyale = onSpinRoyale,
+                        onSaveExclusions = onSaveRoyaleExclusions,
+                        onResetBanner = onResetRoyaleBanner,
                         modifier = Modifier.fillMaxWidth().weight(1f)
                     )
                 }
@@ -567,7 +565,14 @@ fun ShopScreen(
                                 .verticalScroll(rememberScrollState()),
                             verticalArrangement = Arrangement.spacedBy(5.dp)
                         ) {
-                            CyberShopSection.entries.forEach { sec ->
+                            val visibleShopSections = remember {
+                                CyberShopSection.entries.filter {
+                                    it != CyberShopSection.DAILY_OFFER &&
+                                    it != CyberShopSection.ITEMS &&
+                                    it != CyberShopSection.PRESET
+                                }
+                            }
+                            visibleShopSections.forEach { sec ->
                                 val active = sec == section
                                 Row(
                                     modifier = Modifier
@@ -907,18 +912,21 @@ fun ShopScreen(
                                     )
                                 }
 
-                                // Botón secundario REGALAR
-                                OutlinedButton(
-                                    onClick = { giftModalItem = item },
-                                    shape = RoundedCornerShape(6.dp),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(40.dp)
-                                        .testTag("shop_gift_btn")
-                                ) {
-                                    Icon(Icons.Default.CardGiftcard, contentDescription = null, tint = AccentPurpleA855, modifier = Modifier.size(15.dp))
-                                    Spacer(Modifier.width(5.dp))
-                                    Text("REGALAR", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = TextPrimary)
+                                // Botón secundario REGALAR (oculto en UI)
+                                val showGiftButton = false
+                                if (showGiftButton) {
+                                    OutlinedButton(
+                                        onClick = { giftModalItem = item },
+                                        shape = RoundedCornerShape(6.dp),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(40.dp)
+                                            .testTag("shop_gift_btn")
+                                    ) {
+                                        Icon(Icons.Default.CardGiftcard, contentDescription = null, tint = AccentPurpleA855, modifier = Modifier.size(15.dp))
+                                        Spacer(Modifier.width(5.dp))
+                                        Text("REGALAR", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = TextPrimary)
+                                    }
                                 }
                             }
                         }

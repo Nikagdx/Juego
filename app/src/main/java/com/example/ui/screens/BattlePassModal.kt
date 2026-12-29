@@ -93,15 +93,14 @@ data class PassSeasonOption(
 )
 
 val CYBER_PASS_SEASONS: List<PassSeasonOption> = listOf(
-    PassSeasonOption("s1-cyberclub", "T1 · CYBERCLUB"),
-    PassSeasonOption("s7-neon-rise", "T7 · NEON RISE")
+    PassSeasonOption("s1-cyberclub", "Temporada 1 · CyberClub")
 )
 
 data class BattlePassState(
     val seasonId: String = "s1-cyberclub",
     val level: Int = 1,
     val xp: Long = 0L,
-    val xpPerLevel: Long = 1500L,
+    val xpPerLevel: Long = GameCatalog.BATTLE_PASS_XP_PER_LEVEL,
     val isPremium: Boolean = false,
     val claimedFree: Set<Int> = emptySet(),
     val claimedPremium: Set<Int> = emptySet(),
@@ -133,7 +132,7 @@ fun resolveBattlePassState(
         seasonId = seasonId,
         level = 1,
         xp = 0L,
-        xpPerLevel = 1500L,
+        xpPerLevel = GameCatalog.BATTLE_PASS_XP_PER_LEVEL,
         isPremium = false,
         claimedFree = emptySet(),
         claimedPremium = emptySet(),
@@ -141,7 +140,7 @@ fun resolveBattlePassState(
     )
     if (profile == null) return fallback
     return runCatching {
-        val safeXpPerLevel = 1500L
+        val safeXpPerLevel = GameCatalog.BATTLE_PASS_XP_PER_LEVEL
         val safeXp = profile.battlePassXp.coerceAtLeast(0L)
         val safeLevel = (1L + (safeXp / safeXpPerLevel)).toInt().coerceIn(1, 50)
         val safeFree = profile.claimedFreeTiers
@@ -164,131 +163,57 @@ fun resolveBattlePassState(
 }
 
 fun buildBattlePassLevels50(): List<PassLevelPair> {
-    val existing = GameCatalog.battlePassTiers.associateBy { it.level }
     return (1..50).map { lvl ->
-        val tier = existing[lvl]
-        val freeSlot = when {
-            tier != null -> {
-                val kind = when {
-                    !tier.freeSkinId.isNullOrBlank() -> PassRewardKind.AGENT
-                    tier.freeDiamonds > 0L -> PassRewardKind.GEM
-                    lvl % 4 == 0 -> PassRewardKind.CRATE
-                    else -> PassRewardKind.COIN
-                }
-                PassRewardSlot(
-                    level = lvl,
-                    track = PassTrack.FREE,
-                    kind = kind,
-                    label = tier.freeLabel,
-                    coins = tier.freeCoins,
-                    diamonds = tier.freeDiamonds,
-                    skinId = tier.freeSkinId,
-                    agentArtResId = if (kind == PassRewardKind.AGENT) R.drawable.img_event_cyber_banner_1798149495750 else null
-                )
-            }
-            lvl % 10 == 0 -> PassRewardSlot(
-                level = lvl,
-                track = PassTrack.FREE,
-                kind = PassRewardKind.GEM,
-                label = "${lvl * 2} Gemas",
-                diamonds = (lvl * 2).toLong()
-            )
-            lvl % 4 == 0 -> PassRewardSlot(
-                level = lvl,
-                track = PassTrack.FREE,
-                kind = PassRewardKind.CRATE,
-                label = "Caja Táctica",
-                coins = (200 + lvl * 12).toLong()
-            )
-            else -> PassRewardSlot(
-                level = lvl,
-                track = PassTrack.FREE,
-                kind = PassRewardKind.COIN,
-                label = "${150 + lvl * 15} Monedas",
-                coins = (150 + lvl * 15).toLong()
-            )
+        val tier = GameCatalog.battlePassTier(lvl)
+        val freeKind = when {
+            !tier.freeSkinId.isNullOrBlank() -> PassRewardKind.AGENT
+            tier.freeDiamonds > 0L -> PassRewardKind.GEM
+            tier.freeCoins >= 500L -> PassRewardKind.CRATE
+            else -> PassRewardKind.COIN
         }
+        val freeArt = when (tier.freeSkinId) {
+            "nova_valkyrie" -> R.drawable.img_event_cyber_banner_1798149495750
+            else -> null
+        }
+        val freeSlot = PassRewardSlot(
+            level = lvl,
+            track = PassTrack.FREE,
+            kind = freeKind,
+            label = tier.freeLabel,
+            coins = tier.freeCoins,
+            diamonds = tier.freeDiamonds,
+            skinId = tier.freeSkinId,
+            agentArtResId = freeArt
+        )
 
-        val premiumSlot = when {
-            tier != null -> {
-                val kind = when {
-                    !tier.premiumSkinId.isNullOrBlank() || lvl == 1 || lvl == 20 -> PassRewardKind.AGENT
-                    tier.premiumDiamonds > 0L -> PassRewardKind.GEM
-                    !tier.premiumGliderId.isNullOrBlank() || !tier.premiumEmoteId.isNullOrBlank() || lvl % 3 == 0 -> PassRewardKind.CRATE
-                    else -> PassRewardKind.COIN
-                }
-                PassRewardSlot(
-                    level = lvl,
-                    track = PassTrack.PREMIUM,
-                    kind = kind,
-                    label = tier.premiumLabel,
-                    coins = tier.premiumCoins,
-                    diamonds = tier.premiumDiamonds,
-                    skinId = tier.premiumSkinId,
-                    agentArtResId = if (kind == PassRewardKind.AGENT) R.drawable.img_season7_banner_1798520451688 else null
-                )
-            }
-            lvl == 30 || lvl == 40 || lvl == 50 -> PassRewardSlot(
-                level = lvl,
-                track = PassTrack.PREMIUM,
-                kind = PassRewardKind.AGENT,
-                label = when (lvl) {
-                    30 -> "Agente Kestrel"
-                    40 -> "Agente Noctis"
-                    else -> "CyberClub Élite"
-                },
-                diamonds = if (lvl == 50) 150L else 60L,
-                coins = if (lvl == 50) 1500L else 600L,
-                agentArtResId = when (lvl) {
-                    30 -> R.drawable.img_event_cyber_banner_1798149495750
-                    40 -> R.drawable.img_cyberclub_icon_1798149494407
-                    else -> R.drawable.img_season7_banner_1798520451688
-                }
-            )
-            lvl % 5 == 0 -> PassRewardSlot(
-                level = lvl,
-                track = PassTrack.PREMIUM,
-                kind = PassRewardKind.GEM,
-                label = "${25 + lvl} Gemas",
-                diamonds = (25 + lvl).toLong()
-            )
-            lvl % 3 == 0 -> PassRewardSlot(
-                level = lvl,
-                track = PassTrack.PREMIUM,
-                kind = PassRewardKind.CRATE,
-                label = "Caja Premium",
-                coins = (350 + lvl * 20).toLong()
-            )
-            else -> PassRewardSlot(
-                level = lvl,
-                track = PassTrack.PREMIUM,
-                kind = PassRewardKind.COIN,
-                label = "${300 + lvl * 25} Monedas",
-                coins = (300 + lvl * 25).toLong()
-            )
+        val premKind = when {
+            !tier.premiumSkinId.isNullOrBlank() -> PassRewardKind.AGENT
+            !tier.premiumGliderId.isNullOrBlank() || !tier.premiumEmoteId.isNullOrBlank() -> PassRewardKind.CRATE
+            tier.premiumDiamonds > 0L -> PassRewardKind.GEM
+            else -> PassRewardKind.COIN
         }
+        val premArt = when (tier.premiumSkinId) {
+            "lyra_archmage" -> R.drawable.img_season7_banner_1798520451688
+            "shade_demon" -> R.drawable.img_season7_banner_1798520451688
+            else -> null
+        }
+        val premiumSlot = PassRewardSlot(
+            level = lvl,
+            track = PassTrack.PREMIUM,
+            kind = premKind,
+            label = tier.premiumLabel,
+            coins = tier.premiumCoins,
+            diamonds = tier.premiumDiamonds,
+            skinId = tier.premiumSkinId,
+            agentArtResId = premArt
+        )
 
         PassLevelPair(level = lvl, free = freeSlot, premium = premiumSlot)
     }
 }
 
-fun buildBattlePassTierForLevel(level: Int): BattlePassTier {
-    val pair = buildBattlePassLevels50().firstOrNull { it.level == level }
-    val existing = GameCatalog.battlePassTiers.firstOrNull { it.level == level }
-    if (existing != null) return existing
-    return BattlePassTier(
-        level = level.coerceIn(1, 50),
-        xpRequired = level.coerceIn(1, 50) * 1500L,
-        freeLabel = pair?.free?.label ?: "${150 + level * 15} Monedas",
-        freeCoins = pair?.free?.coins ?: (150 + level * 15).toLong(),
-        freeDiamonds = pair?.free?.diamonds ?: 0L,
-        freeSkinId = pair?.free?.skinId,
-        premiumLabel = pair?.premium?.label ?: "${300 + level * 25} Monedas",
-        premiumCoins = pair?.premium?.coins ?: (300 + level * 25).toLong(),
-        premiumDiamonds = pair?.premium?.diamonds ?: 0L,
-        premiumSkinId = pair?.premium?.skinId
-    )
-}
+fun buildBattlePassTierForLevel(level: Int): BattlePassTier =
+    GameCatalog.battlePassTier(level)
 
 @Composable
 fun CyberBattlePassModal(
@@ -364,8 +289,6 @@ fun CyberBattlePassContent(
         )
     }
 
-    var selectedSeasonId by remember(safeState.seasonId) { mutableStateOf(safeState.seasonId) }
-    var seasonMenuExpanded by remember { mutableStateOf(false) }
     var pendingClaims by remember { mutableStateOf(emptySet<String>()) }
     var localNotice by remember { mutableStateOf<String?>(null) }
 
@@ -413,8 +336,7 @@ fun CyberBattlePassContent(
 
     val xpInLevel = (safeState.xp % safeState.xpPerLevel).coerceIn(0L, safeState.xpPerLevel)
     val xpProgress = (xpInLevel.toFloat() / safeState.xpPerLevel.toFloat()).coerceIn(0f, 1f)
-    val seasonOption = CYBER_PASS_SEASONS.firstOrNull { it.seasonId == selectedSeasonId }
-        ?: CYBER_PASS_SEASONS.first()
+    val seasonOption = CYBER_PASS_SEASONS.first()
 
     fun attemptClaim(level: Int, track: PassTrack) {
         if (level > safeState.level) {
@@ -469,61 +391,26 @@ fun CyberBattlePassContent(
                         color = TextPrimary,
                         maxLines = 1
                     )
-                    // Selector de temporada
-                    Box {
-                        Row(
-                            modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .clip(RoundedCornerShape(5.dp))
-                                .background(MatteSurfaceDark)
-                                .border(1.dp, MatteBorderSubtle, RoundedCornerShape(5.dp))
-                                .clickable { seasonMenuExpanded = true }
-                                .padding(horizontal = 8.dp, vertical = 4.dp)
-                                .testTag("battle_pass_season_selector"),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(3.dp)
-                        ) {
-                            Text(
-                                text = seasonOption.label,
-                                fontSize = 9.5.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = TextSecondary,
-                                maxLines = 1
-                            )
-                            Icon(
-                                Icons.Default.KeyboardArrowDown,
-                                contentDescription = "Cambiar temporada",
-                                tint = TextSecondary,
-                                modifier = Modifier.size(14.dp)
-                            )
-                        }
-                        DropdownMenu(
-                            expanded = seasonMenuExpanded,
-                            onDismissRequest = { seasonMenuExpanded = false },
-                            modifier = Modifier.background(MatteSurfaceSolid)
-                        ) {
-                            CYBER_PASS_SEASONS.forEach { option ->
-                                DropdownMenuItem(
-                                    text = {
-                                        Text(
-                                            option.label,
-                                            color = if (option.seasonId == selectedSeasonId) AccentPurpleA855 else TextPrimary,
-                                            fontSize = 11.sp,
-                                            fontWeight = FontWeight.SemiBold
-                                        )
-                                    },
-                                    onClick = {
-                                        selectedSeasonId = option.seasonId
-                                        seasonMenuExpanded = false
-                                        onSelectSeason?.invoke(option.seasonId)
-                                    }
-                                )
-                            }
-                        }
+                    // Badge de temporada única
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(5.dp))
+                            .background(MatteSurfaceDark)
+                            .border(1.dp, MatteBorderSubtle, RoundedCornerShape(5.dp))
+                            .padding(horizontal = 8.dp, vertical = 4.dp)
+                            .testTag("battle_pass_season_badge")
+                    ) {
+                        Text(
+                            text = "TEMPORADA 1 · CYBERCLUB",
+                            fontSize = 9.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = AccentPurpleA855,
+                            maxLines = 1
+                        )
                     }
                 }
                 Text(
-                    text = localNotice ?: "NIVEL ${safeState.level} / 50 · ${safeState.claimedFree.size + safeState.claimedPremium.size} reclamados",
+                    text = localNotice ?: "NIVEL ${safeState.level} / 50 · 1500 XP por nivel",
                     fontSize = 9.5.sp,
                     color = if (localNotice != null) NeonCyan else TextSecondary,
                     maxLines = 1,
@@ -565,7 +452,7 @@ fun CyberBattlePassContent(
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Text("NV.${safeState.level}", fontSize = 8.5.sp, fontWeight = FontWeight.Bold, color = AccentPurpleA855)
-                        Text("$xpInLevel / ${safeState.xpPerLevel}", fontSize = 8.5.sp, color = TextSecondary, maxLines = 1)
+                        Text("$xpInLevel / 1500 XP", fontSize = 8.5.sp, color = TextSecondary, maxLines = 1)
                     }
                     LinearProgressIndicator(
                         progress = { xpProgress },

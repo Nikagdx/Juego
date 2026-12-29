@@ -53,6 +53,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -248,6 +249,7 @@ private fun TierRewardBox(tag: String, label: String, accent: Color, canClaim: B
 fun RankingScreen(
     profile: UserProfile?,
     leaderboard: List<PlayerDirectoryEntry>,
+    isGuest: Boolean = false,
     onBack: () -> Unit
 ) {
     BackHandler { onBack() }
@@ -302,10 +304,30 @@ fun RankingScreen(
         Text("TABLA GLOBAL DE LÍDERES", color = NeonCyan, fontWeight = FontWeight.Bold, fontSize = 12.sp)
         Spacer(Modifier.height(4.dp))
         LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxSize()) {
-            if (leaderboard.isEmpty()) {
-                item { Text("Cargando clasificación global...", color = TextSecondary, fontSize = 12.sp, modifier = Modifier.padding(12.dp)) }
-            }
-            items(leaderboard.mapIndexed { idx, e -> idx + 1 to e }) { (pos, entry) ->
+            if (isGuest) {
+                item {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(PanelGlass)
+                            .border(1.dp, NeonCyan.copy(alpha = 0.45f), RoundedCornerShape(10.dp))
+                            .padding(16.dp)
+                            .testTag("ranking_guest_notice")
+                    ) {
+                        Text(
+                            "Inicia sesión con Google para ver el ranking",
+                            color = TextPrimary,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
+            } else {
+                if (leaderboard.isEmpty()) {
+                    item { Text("Cargando clasificación global...", color = TextSecondary, fontSize = 12.sp, modifier = Modifier.padding(12.dp)) }
+                }
+                items(leaderboard.mapIndexed { idx, e -> idx + 1 to e }) { (pos, entry) ->
                 val r = entry.rankTierEnum
                 Row(
                     modifier = Modifier
@@ -332,6 +354,7 @@ fun RankingScreen(
                         Text("${entry.rankPoints} RP", color = NeonCyan, fontWeight = FontWeight.ExtraBold, fontSize = 12.sp)
                     }
                 }
+            }
             }
         }
     }

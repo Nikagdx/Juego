@@ -153,3 +153,79 @@ test("Events query enforces active == true for normal players", async () => {
   await assertSucceeds(playerDb.collection("events").where("active", "==", true).get());
   await assertFails(playerDb.collection("events").get());
 });
+
+test("Player can spin Luck Royale once, save progress/exclusions, and log transaction without minting or opening rules", async () => {
+  const playerDb = testEnv.authenticatedContext(PLAYER_UID, { email: "user@example.com", email_verified: true }).firestore();
+  const otherDb = testEnv.authenticatedContext(OTHER_UID, { email: "other@example.com", email_verified: true }).firestore();
+  await assertSucceeds(playerDb.collection("users").doc(PLAYER_UID).set(baseProfile(PLAYER_UID)));
+
+  // Save exclusions without touching currencies
+  await assertSucceeds(
+    playerDb.collection("users").doc(PLAYER_UID).update({
+      royaleExcludedByBanner: { royale_magic_aegis: ["rp_coins_500", "rp_tokens_15"] },
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+
+  // Valid spin: spends 29 diamonds (50 -> 21) AND wins 500 bonus coins (500 -> 1000) + emote + won ID
+  await assertSucceeds(
+    playerDb.collection("users").doc(PLAYER_UID).update({
+      diamonds: 21,
+      coins: 1000,
+      royaleWonIds: ["rp_coins_500", "rp_emote_win"],
+      ownedEmotes: ["wave_neon", "victory_blade"],
+      updatedAt: new Date(Date.now() - 400),
+    })
+  );
+
+  // Valid transaction creation with userId == uid
+  await assertSucceeds(
+    playerDb.collection("users").doc(PLAYER_UID).collection("transactions").doc("tx_spin_1").set({
+      userId: PLAYER_UID,
+      type: "ROYALE_SPIN",
+      description: "Luck Royale",
+      coinsDelta: 500,
+      diamondsDelta: -29,
+      createdAt: new Date(Date.now() - 300),
+    })
+  );
+
+  // Invalid transaction missing userId or wrong userId must fail
+  await assertFails(
+    playerDb.collection("users").doc(PLAYER_UID).collection("transactions").doc("tx_bad").set({
+      type: "ROYALE_SPIN",
+      description: "Missing userId",
+      coinsDelta: 0,
+      diamondsDelta: -29,
+      createdAt: new Date(Date.now() - 300),
+    })
+  );
+
+  // Cannot mint diamonds or add owned items without spending diamonds
+  await assertFails(
+    playerDb.collection("users").doc(PLAYER_UID).update({
+      diamonds: 100,
+      royaleWonIds: ["rp_aegis_rifle"],
+      updatedAt: new Date(Date.now() - 200),
+    })
+  );
+  await assertFails(
+    playerDb.collection("users").doc(PLAYER_UID).update({
+      diamonds: 21,
+      coins: 1000,
+      ownedPets: ["pet_kitsune", "pet_wolf"],
+      royaleWonIds: ["rp_pet_shadow"],
+      updatedAt: new Date(Date.now() - 200),
+    })
+  );
+
+  // Another user cannot spin or mutate player's Luck Royale
+  await assertFails(
+    otherDb.collection("users").doc(PLAYER_UID).update({
+      diamonds: 0,
+      royaleWonIds: ["rp_aegis_rifle"],
+      updatedAt: new Date(Date.now() - 200),
+    })
+  );
+});
+

@@ -5,6 +5,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -22,9 +23,12 @@ import com.example.data.model.CharacterId
 import com.example.data.model.BrPhase
 import com.example.data.model.GameCatalog
 import com.example.data.model.GraphicsQuality
+import com.example.data.model.MapId
 import com.example.data.model.SkinDef
 import com.example.ui.theme.VoidBlack
+import com.google.android.filament.IndirectLight
 import com.google.android.filament.MaterialInstance
+import com.google.android.filament.Skybox
 import com.google.android.filament.View
 import io.github.sceneview.FrameRatePolicy
 import io.github.sceneview.RenderQuality
@@ -113,11 +117,13 @@ private enum class GlbAnim(val clipName: String, val loop: Boolean, val holdLast
     RELOAD("reload", loop = true),
     HEAL("heal", loop = true),
     CROUCH("crouch", loop = true),
-    SLIDE("slide", loop = true),
+    SLIDE("slide", loop = false),
     DEATH("death", loop = false, holdLastFrame = true)
 }
 
-private fun resolveFighterAnim(entity: FighterEntity): GlbAnim {
+private const val SLIDE_ANIM_DURATION_SEC = 0.8f
+
+private fun resolveFighterAnim(entity: FighterEntity, wasSliding: Boolean = false): GlbAnim {
     if (!entity.alive) return GlbAnim.DEATH
     if (entity.slideTimer > 0f) return GlbAnim.SLIDE
     if (entity.healAnimTimer > 0f) return GlbAnim.HEAL
@@ -131,7 +137,7 @@ private fun resolveFighterAnim(entity: FighterEntity): GlbAnim {
     }
     if (entity.crouching || entity.downed) return GlbAnim.CROUCH
     if (isMoving) {
-        return if (entity.sprinting || speedSq > 22f) GlbAnim.RUN else GlbAnim.WALK
+        return if (wasSliding || entity.sprinting || speedSq > 22f) GlbAnim.RUN else GlbAnim.WALK
     }
     return GlbAnim.IDLE
 }
@@ -168,10 +174,16 @@ private fun updateModelAnimation(
                     break
                 }
             }
-            if (state.clipIndex >= 0) {
-                node.playAnimation(state.clipIndex, speed = 1f, loop = desired.loop)
+            val playSpeed = if (desired == GlbAnim.SLIDE && state.clipDurationSec > 0f) {
+                (state.clipDurationSec / SLIDE_ANIM_DURATION_SEC).coerceIn(0.25f, 3f)
             } else {
-                node.playAnimation(desired.clipName, speed = 1f, loop = desired.loop)
+                1f
+            }
+            node.playingAnimations.clear()
+            if (state.clipIndex >= 0) {
+                node.playAnimation(state.clipIndex, speed = playSpeed, loop = desired.loop)
+            } else {
+                node.playAnimation(desired.clipName, speed = playSpeed, loop = desired.loop)
             }
         } else if (desired.holdLastFrame && !state.frozenAtEnd && state.clipIndex >= 0 && state.clipDurationSec > 0f) {
             state.elapsedSec += dt
@@ -350,9 +362,32 @@ private fun CombatInstancedScene(
     val materialLoader = rememberMaterialLoader(svEngine)
     val materials = remember(materialLoader) { CombatMaterialBank(materialLoader) }
 
+    val isNeoCity = engine.map.id == MapId.NEON_CITY
+    val neoCityGeo = remember(isNeoCity, engine.map.halfSize) {
+        if (isNeoCity) NeoCitySceneBuilder.build(engine.map.halfSize) else null
+    }
     val mainLightNode = rememberMainLightNode(svEngine) {
-        intensity = 120_000f
+        intensity = if (isNeoCity) 220_000f else 120_000f
         isShadowCaster = false
+    }
+    val neoSkybox = remember(svEngine, isNeoCity) {
+        if (!isNeoCity) null
+        else runCatching { Skybox.Builder().color(0.11f, 0.14f, 0.30f, 1.0f).build(svEngine) }.getOrNull()
+    }
+    val neoIndirectLight = remember(svEngine, isNeoCity) {
+        if (!isNeoCity) null
+        else runCatching {
+            IndirectLight.Builder()
+                .irradiance(1, floatArrayOf(0.88f, 0.94f, 1.12f))
+                .intensity(42_000f)
+                .build(svEngine)
+        }.getOrNull()
+    }
+    DisposableEffect(svEngine, neoSkybox, neoIndirectLight) {
+        onDispose {
+            runCatching { neoSkybox?.let { svEngine.destroySkybox(it) } }
+            runCatching { neoIndirectLight?.let { svEngine.destroyIndirectLight(it) } }
+        }
     }
     val isLowQuality = quality == GraphicsQuality.LOW || quality == GraphicsQuality.MEDIUM
 
@@ -492,26 +527,63 @@ private fun CombatInstancedScene(
                 val hs = map.halfSize
                 val showTrim = !isLowQuality
 
-                // Arena floor
-                CubeNode(
-                    size = Size(hs * 2f + 12f, 0.5f, hs * 2f + 12f),
-                    position = Position(0f, -0.25f, 0f),
-                    materialInstance = materials.lit(map.floorColor, metallic = 0.08f, roughness = 0.72f)
-                )
-
-                // Map blocks & neon trim
-                for (block in map.blocks) {
-                    CubeNode(
-                        size = Size(block.hx * 2f, block.hy * 2f, block.hz * 2f),
-                        position = Position(block.cx, block.cy, block.cz),
-                        materialInstance = materials.lit(block.color, metallic = 0.16f, roughness = 0.52f)
-                    )
-                    if (showTrim && block.hasNeonTrim) {
+                if (neoCityGeo != null) {
+                    // Cyberpunk Neo City: streets, sidewalks, painted lines, lit buildings, neon signs,
+                    // cars, crates, barrels, walls, skybridges, skyline & night sky (reusing cached materials)
+                    for (b in neoCityGeo.boxes) {
+                        if (b.detailOnly && !showTrim) continue
                         CubeNode(
-                            size = Size(block.hx * 2f + 0.06f, 0.12f, block.hz * 2f + 0.06f),
-                            position = Position(block.cx, block.maxY - 0.14f, block.cz),
-                            materialInstance = materials.unlit(block.trimColor)
+                            size = Size(b.sx, b.sy, b.sz),
+                            position = Position(b.x, b.y, b.z),
+                            materialInstance = if (b.unlit) {
+                                materials.unlit(b.color)
+                            } else {
+                                materials.lit(b.color, metallic = b.metallic, roughness = b.roughness)
+                            }
                         )
+                    }
+                    for (c in neoCityGeo.cylinders) {
+                        CylinderNode(
+                            radius = c.radius,
+                            height = c.height,
+                            position = Position(c.x, c.y, c.z),
+                            rotation = if (c.rotZDeg != 0f) Rotation(z = c.rotZDeg) else Rotation(),
+                            materialInstance = if (c.unlit) {
+                                materials.unlit(c.color)
+                            } else {
+                                materials.lit(c.color, metallic = c.metallic, roughness = c.roughness)
+                            }
+                        )
+                    }
+                    for (s in neoCityGeo.spheres) {
+                        SphereNode(
+                            radius = s.radius,
+                            position = Position(s.x, s.y, s.z),
+                            materialInstance = materials.unlit(s.color)
+                        )
+                    }
+                } else {
+                    // Arena floor
+                    CubeNode(
+                        size = Size(hs * 2f + 12f, 0.5f, hs * 2f + 12f),
+                        position = Position(0f, -0.25f, 0f),
+                        materialInstance = materials.lit(map.floorColor, metallic = 0.08f, roughness = 0.72f)
+                    )
+
+                    // Map blocks & neon trim
+                    for (block in map.blocks) {
+                        CubeNode(
+                            size = Size(block.hx * 2f, block.hy * 2f, block.hz * 2f),
+                            position = Position(block.cx, block.cy, block.cz),
+                            materialInstance = materials.lit(block.color, metallic = 0.16f, roughness = 0.52f)
+                        )
+                        if (showTrim && block.hasNeonTrim) {
+                            CubeNode(
+                                size = Size(block.hx * 2f + 0.06f, 0.12f, block.hz * 2f + 0.06f),
+                                position = Position(block.cx, block.maxY - 0.14f, block.cz),
+                                materialInstance = materials.unlit(block.trimColor)
+                            )
+                        }
                     }
                 }
 
@@ -703,9 +775,18 @@ private fun CombatInstancedScene(
     }
 
     // Apply after SceneView so renderQuality preset cannot re-enable shadows, post-processing, or full resolution
-    LaunchedEffect(svView, mainLightNode, isLowQuality, readyInstances) {
+    LaunchedEffect(svView, mainLightNode, isLowQuality, readyInstances, neoSkybox, neoIndirectLight) {
         mainLightNode?.isShadowCaster = false
+        if (isNeoCity) {
+            mainLightNode?.intensity = 220_000f
+        }
         try {
+            if (isNeoCity) {
+                svView.scene?.let { sc ->
+                    if (neoSkybox != null) sc.skybox = neoSkybox
+                    if (neoIndirectLight != null) sc.indirectLight = neoIndirectLight
+                }
+            }
             svView.isShadowingEnabled = false
             svView.isPostProcessingEnabled = false
             svView.antiAliasing = View.AntiAliasing.NONE
@@ -783,7 +864,7 @@ private fun syncDynamicCombatNodes(
             wrap.position = Position(p.pos.x, p.pos.y, p.pos.z)
             wrap.rotation = Rotation(y = p.yaw * radToDeg)
             wrap.scale = Scale(1f)
-            updateModelAnimation(nodes.playerModelNode, nodes.playerAnim, resolveFighterAnim(p), dt)
+            updateModelAnimation(nodes.playerModelNode, nodes.playerAnim, resolveFighterAnim(p, nodes.playerAnim.current == GlbAnim.SLIDE), dt)
         }
     }
     nodes.playerWing?.isVisible = p.alive && engine.brPhase == BrPhase.PARACHUTE
@@ -811,7 +892,7 @@ private fun syncDynamicCombatNodes(
                 animState.pausedByCulling = false
                 animState.current = null
             }
-            updateModelAnimation(botNode, animState, resolveFighterAnim(b), dt)
+            updateModelAnimation(botNode, animState, resolveFighterAnim(b, animState.current == GlbAnim.SLIDE), dt)
         }
         nodes.botDownedRings[b.id]?.let { ring ->
             ring.isVisible = b.alive && b.downed

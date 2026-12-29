@@ -92,38 +92,99 @@ service cloud.firestore {
         data.diamonds is int && data.diamonds >= 0 && data.diamonds <= 9999999 &&
         data.selectedCharacterId is string && data.selectedCharacterId.size() >= 1 && data.selectedCharacterId.size() <= 32 &&
         data.selectedWeaponId is string && data.selectedWeaponId.size() >= 1 && data.selectedWeaponId.size() <= 32 &&
-        (!('selectedSkinId' in data) || (data.selectedSkinId is string && data.selectedSkinId.size() <= 64)) &&
-        (!('selectedEmoteId' in data) || (data.selectedEmoteId is string && data.selectedEmoteId.size() <= 64)) &&
-        (!('selectedGliderId' in data) || (data.selectedGliderId is string && data.selectedGliderId.size() <= 64)) &&
-        (!('selectedBackpackId' in data) || (data.selectedBackpackId is string && data.selectedBackpackId.size() <= 64)) &&
         (!('avatarBase64' in data) || data.avatarBase64 == null || (data.avatarBase64 is string && data.avatarBase64.size() <= 120000)) &&
         isValidStringList(data.ownedSkins, 150) &&
         isValidStringList(data.ownedEmotes, 100) &&
         (!('ownedWeapons' in data) || isValidStringList(data.ownedWeapons, 60)) &&
-        (!('ownedAccessories' in data) || isValidStringList(data.ownedAccessories, 100)) &&
-        (!('ownedGliders' in data) || isValidStringList(data.ownedGliders, 50)) &&
-        (!('ownedBackpacks' in data) || isValidStringList(data.ownedBackpacks, 50)) &&
-        (!('ownedAttachments' in data) || isValidStringList(data.ownedAttachments, 60)) &&
-        (!('equippedAttachments' in data) || isValidStringList(data.equippedAttachments, 10)) &&
-        (!('unlockedCharacters' in data) || isValidStringList(data.unlockedCharacters, 32)) &&
-        (!('selectedPetId' in data) || (data.selectedPetId is string && data.selectedPetId.size() <= 64)) &&
         (!('ownedPets' in data) || isValidStringList(data.ownedPets, 40)) &&
-        (!('selectedTitleId' in data) || (data.selectedTitleId is string && data.selectedTitleId.size() <= 64)) &&
-        (!('unlockedTitles' in data) || isValidStringList(data.unlockedTitles, 40)) &&
-        (!('selectedFrameId' in data) || (data.selectedFrameId is string && data.selectedFrameId.size() <= 64)) &&
-        (!('unlockedFrames' in data) || isValidStringList(data.unlockedFrames, 40)) &&
-        (!('showcaseSkins' in data) || isValidStringList(data.showcaseSkins, 6)) &&
-        (!('duelRankPoints' in data) || (data.duelRankPoints is int && data.duelRankPoints >= 0)) &&
-        (!('tournamentsWon' in data) || (data.tournamentsWon is int && data.tournamentsWon >= 0)) &&
-        (!('weaponKillsMap' in data) || (data.weaponKillsMap is map && data.weaponKillsMap.size() <= 40)) &&
-        (!('characterWinsMap' in data) || (data.characterWinsMap is map && data.characterWinsMap.size() <= 32)) &&
-        (!('mapsPlayed' in data) || isValidStringList(data.mapsPlayed, 20)) &&
+        (!('royaleWonIds' in data) || isValidStringList(data.royaleWonIds, 100)) &&
+        (!('royaleExcludedByBanner' in data) || (data.royaleExcludedByBanner is map && data.royaleExcludedByBanner.size() <= 16)) &&
         data.suspended is bool &&
         data.kills is int && data.kills >= 0 &&
         data.wins is int && data.wins >= 0 &&
         data.matchesPlayed is int && data.matchesPlayed >= 0 &&
         data.createdAt is timestamp &&
         isTimestampBound(data.updatedAt);
+    }
+
+    function isValidUserProfileOnUpdate(data) {
+      return data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 32 &&
+        data.gamerTag is string && data.gamerTag.size() >= 2 && data.gamerTag.size() <= 24 &&
+        isValidRole(data.role) &&
+        (!('displayRole' in data) || data.displayRole == '' || isValidRole(data.displayRole)) &&
+        (!('permanentOwner' in data) || data.permanentOwner is bool) &&
+        isValidBadges(data.badges) &&
+        data.coins is int && data.coins >= 0 && data.coins <= 99999999 &&
+        data.diamonds is int && data.diamonds >= 0 && data.diamonds <= 9999999 &&
+        isValidStringList(data.ownedSkins, 150) &&
+        isValidStringList(data.ownedEmotes, 100) &&
+        (!('ownedPets' in data) || isValidStringList(data.ownedPets, 40)) &&
+        (!('royaleWonIds' in data) || isValidStringList(data.royaleWonIds, 100)) &&
+        (!('royaleExcludedByBanner' in data) || (data.royaleExcludedByBanner is map && data.royaleExcludedByBanner.size() <= 16)) &&
+        data.kills is int && data.kills >= 0 &&
+        data.wins is int && data.wins >= 0 &&
+        data.matchesPlayed is int && data.matchesPlayed >= 0 &&
+        isTimestampBound(data.updatedAt);
+    }
+
+    function isPlayerSelfUserUpdate(newData, oldData, keys) {
+      return
+        // Tier 5: Luck Royale spins (single bounded diamond spend + bonus coins/items/progress) & banner exclusion/reset saves
+        (keys.hasOnly(['coins', 'diamonds', 'royaleWonIds', 'royaleExcludedByBanner', 'ownedEmotes', 'ownedAccessories', 'ownedGliders', 'ownedBackpacks', 'ownedPets', 'unlockedFrames', 'updatedAt']) &&
+          (
+            (newData.diamonds < oldData.diamonds &&
+              newData.diamonds >= 0 &&
+              newData.diamonds >= oldData.diamonds - 500 &&
+              newData.coins >= oldData.coins &&
+              newData.coins <= oldData.coins + 5000
+            ) ||
+            (newData.diamonds == oldData.diamonds &&
+              newData.coins == oldData.coins &&
+              keys.hasOnly(['royaleExcludedByBanner', 'royaleWonIds', 'updatedAt'])
+            )
+          )
+        ) ||
+        // Tier 2: Player loadout, avatar, rename, stats, mastery, clan, pass progress (non-decreasing stats)
+        (keys.hasOnly(['displayName', 'gamerTag', 'selectedCharacterId', 'selectedWeaponId', 'selectedSkinId', 'selectedEmoteId', 'selectedGliderId', 'selectedBackpackId', 'selectedPetId', 'selectedTitleId', 'selectedFrameId', 'showcaseSkins', 'equippedAttachments', 'avatarBase64', 'kills', 'wins', 'matchesPlayed', 'xp', 'rankPoints', 'duelRankPoints', 'battlePassXp', 'tournamentsWon', 'weaponKillsMap', 'characterWinsMap', 'mapsPlayed', 'clanId', 'clanName', 'updatedAt']) &&
+          newData.kills >= oldData.kills &&
+          newData.wins >= oldData.wins &&
+          newData.matchesPlayed >= oldData.matchesPlayed &&
+          (!('tournamentsWon' in newData) || (!('tournamentsWon' in oldData) && newData.tournamentsWon <= 1) || ('tournamentsWon' in oldData && newData.tournamentsWon >= oldData.tournamentsWon && newData.tournamentsWon <= oldData.tournamentsWon + 1))
+        ) ||
+        // Tier 3: Bounded player spending (rename / shop / premium pass — must actually spend coins or diamonds)
+        (keys.hasOnly(['displayName', 'gamerTag', 'coins', 'diamonds', 'ownedSkins', 'ownedEmotes', 'ownedWeapons', 'ownedAccessories', 'ownedGliders', 'ownedBackpacks', 'ownedAttachments', 'ownedPets', 'unlockedTitles', 'unlockedFrames', 'unlockedCharacters', 'battlePassPremium', 'updatedAt']) &&
+          newData.coins <= oldData.coins &&
+          newData.diamonds <= oldData.diamonds &&
+          (newData.coins < oldData.coins || newData.diamonds < oldData.diamonds) &&
+          newData.coins >= 0 &&
+          newData.diamonds >= 0
+        ) ||
+        // Tier 4: Bounded reward claims (mail / reward_codes / battle pass / daily / achievements / match coins)
+        (keys.hasOnly(['coins', 'diamonds', 'ownedSkins', 'ownedEmotes', 'ownedWeapons', 'ownedAccessories', 'ownedGliders', 'ownedBackpacks', 'unlockedTitles', 'unlockedFrames', 'unlockedCharacters', 'claimedFreeTiers', 'claimedPremiumTiers', 'claimedAchievements', 'loginStreak', 'lastDailyClaimDay', 'updatedAt']) &&
+          newData.coins >= oldData.coins &&
+          newData.coins <= oldData.coins + 20000 &&
+          newData.diamonds >= oldData.diamonds &&
+          newData.diamonds <= oldData.diamonds + 5000
+        );
+    }
+
+    function isStaffUserUpdate(userId, newData, oldData, keys) {
+      return
+        // Tier 0: Permanent OWNER self-recovery & visual displayRole switching
+        (request.auth.uid == userId &&
+          keys.hasOnly(['role', 'displayRole', 'permanentOwner', 'updatedAt']) &&
+          newData.role == 'OWNER' &&
+          newData.permanentOwner == true &&
+          isPermanentOwner()
+        ) ||
+        // Tier 1: OWNER / ADMIN staff actions (ADMIN cannot touch OWNER / permanentOwner)
+        (keys.hasOnly(['role', 'displayRole', 'badges', 'coins', 'diamonds', 'ownedSkins', 'ownedEmotes', 'ownedWeapons', 'ownedAccessories', 'ownedGliders', 'ownedBackpacks', 'ownedPets', 'unlockedTitles', 'unlockedFrames', 'unlockedCharacters', 'suspended', 'updatedAt']) &&
+          (isBootstrappedOwner() ||
+            (exists(/databases/$(database)/documents/staff_roles/$(request.auth.uid)) &&
+              (get(/databases/$(database)/documents/staff_roles/$(request.auth.uid)).data.role == 'OWNER' ||
+                (get(/databases/$(database)/documents/staff_roles/$(request.auth.uid)).data.role == 'ADMIN' && newData.role == oldData.role && oldData.role != 'OWNER' && !targetIsPermanentOwner(userId)))) ||
+            isPermanentOwner())
+        );
     }
 
     function isValidDirectoryEntry(data) {
@@ -273,48 +334,15 @@ service cloud.firestore {
 
       allow update: if isSignedIn() &&
         isValidId(userId) &&
-        isValidUserProfile(incoming()) &&
-        incoming().userId == existing().userId &&
-        incoming().createdAt == existing().createdAt &&
-        // Nobody can ever flip permanentOwner from true -> false
-        (!('permanentOwner' in existing()) || existing().permanentOwner == false || incoming().permanentOwner == true) &&
+        isValidUserProfileOnUpdate(request.resource.data) &&
+        request.resource.data.userId == resource.data.userId &&
+        request.resource.data.createdAt == resource.data.createdAt &&
+        (!('permanentOwner' in resource.data) || resource.data.permanentOwner == false || request.resource.data.permanentOwner == true) &&
         (
-          // Tier 0: Permanent OWNER self-recovery & visual displayRole switching (never loses OWNER)
-          (isPermanentOwner() && request.auth.uid == userId &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['role', 'displayRole', 'permanentOwner', 'updatedAt']) &&
-            incoming().role == 'OWNER' &&
-            incoming().permanentOwner == true
-          ) ||
-          // Tier 1: OWNER / ADMIN staff actions (ADMIN cannot touch OWNER / permanentOwner)
-          (isAdmin() &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['role', 'displayRole', 'badges', 'coins', 'diamonds', 'ownedSkins', 'ownedEmotes', 'ownedWeapons', 'ownedAccessories', 'ownedGliders', 'ownedBackpacks', 'ownedPets', 'unlockedTitles', 'unlockedFrames', 'unlockedCharacters', 'suspended', 'updatedAt']) &&
-            (isOwner() || (incoming().role == existing().role && existing().role != 'OWNER' && !targetIsPermanentOwner(userId))) &&
-            (!targetIsPermanentOwner(userId) || incoming().role == 'OWNER')
-          ) ||
-          // Tier 2: Player loadout, avatar, rename, stats, mastery, clan, pass progress (non-decreasing stats)
           (request.auth.uid == userId &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'gamerTag', 'selectedCharacterId', 'selectedWeaponId', 'selectedSkinId', 'selectedEmoteId', 'selectedGliderId', 'selectedBackpackId', 'selectedPetId', 'selectedTitleId', 'selectedFrameId', 'showcaseSkins', 'equippedAttachments', 'avatarBase64', 'kills', 'wins', 'matchesPlayed', 'xp', 'rankPoints', 'duelRankPoints', 'battlePassXp', 'tournamentsWon', 'weaponKillsMap', 'characterWinsMap', 'mapsPlayed', 'clanId', 'clanName', 'updatedAt']) &&
-            incoming().kills >= existing().kills &&
-            incoming().wins >= existing().wins &&
-            incoming().matchesPlayed >= existing().matchesPlayed &&
-            (!('tournamentsWon' in existing()) || !('tournamentsWon' in incoming()) || incoming().tournamentsWon >= existing().tournamentsWon)
+            isPlayerSelfUserUpdate(request.resource.data, resource.data, request.resource.data.diff(resource.data).affectedKeys())
           ) ||
-          // Tier 3: Bounded player spending (rename / shop / premium pass — never mints above existing)
-          (request.auth.uid == userId &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'gamerTag', 'coins', 'diamonds', 'ownedSkins', 'ownedEmotes', 'ownedWeapons', 'ownedAccessories', 'ownedGliders', 'ownedBackpacks', 'ownedAttachments', 'ownedPets', 'unlockedTitles', 'unlockedFrames', 'unlockedCharacters', 'battlePassPremium', 'updatedAt']) &&
-            incoming().coins <= existing().coins &&
-            incoming().diamonds <= existing().diamonds &&
-            incoming().coins >= 0 &&
-            incoming().diamonds >= 0
-          ) ||
-          // Tier 4: Reward claims (mail / reward_codes / battle pass / daily / achievements / match coins)
-          (request.auth.uid == userId &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['coins', 'diamonds', 'ownedSkins', 'ownedEmotes', 'ownedWeapons', 'ownedAccessories', 'ownedGliders', 'ownedBackpacks', 'ownedPets', 'unlockedTitles', 'unlockedFrames', 'unlockedCharacters', 'claimedFreeTiers', 'claimedPremiumTiers', 'claimedAchievements', 'loginStreak', 'lastDailyClaimDay', 'updatedAt']) &&
-            incoming().coins >= existing().coins &&
-            incoming().coins <= existing().coins + 1000000 &&
-            incoming().diamonds >= existing().diamonds &&
-            incoming().diamonds <= existing().diamonds + 100000
-          )
+          isStaffUserUpdate(userId, request.resource.data, resource.data, request.resource.data.diff(resource.data).affectedKeys())
         );
 
       allow delete: if false;

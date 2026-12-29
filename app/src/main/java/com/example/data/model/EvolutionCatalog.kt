@@ -255,7 +255,8 @@ object EvolutionCatalog {
         FrameDef("frame_golden_eclipse", "Eclipse Dorado", 0xFFFFC83D, 0xFFFF6B35, "10+ Victorias"),
         FrameDef("frame_crimson_oni", "Oni Carmesí", 0xFFFF2A55, 0xFF7F1D1D, "50+ Eliminaciones"),
         FrameDef("frame_kitsune", "Corona Kitsune", 0xFFF8FAFC, 0xFFFF2A85, "Pase Nivel 10+"),
-        FrameDef("frame_starlight", "Estelar Mítico", 0xFF00F5A0, 0xFF00E5FF, "Leyenda / Copa Cyber")
+        FrameDef("frame_starlight", "Estelar Mítico", 0xFF00F5A0, 0xFF00E5FF, "Leyenda / Copa Cyber"),
+        FrameDef("frame_lunar_moon", "Banner Lunar", 0xFF60A5FA, 0xFF1E1B4B, "Luck Royale · Agentes Élite")
     )
 
     fun frame(id: String): FrameDef = frames.firstOrNull { it.id == id } ?: frames.first()

@@ -29,6 +29,7 @@ import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -91,6 +92,7 @@ fun OwnerAdminPanelScreen(
     actorProfile: UserProfile?,
     canAccessAdminPanel: Boolean,
     canAccessOwnerPanel: Boolean,
+    isProfileLoading: Boolean = false,
     adminState: AdminUiState,
     auditLogs: List<AdminAuditLog>,
     heroBalances: Map<String, HeroBalanceOverride>,
@@ -117,12 +119,23 @@ fun OwnerAdminPanelScreen(
             contentAlignment = Alignment.Center,
             modifier = Modifier.fillMaxSize().background(VoidBlack).windowInsetsPadding(WindowInsets.safeDrawing)
         ) {
-            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Icon(Icons.Default.Block, contentDescription = "Acceso denegado", tint = AlertRed)
-                Text("ACCESO DENEGADO", style = MaterialTheme.typography.headlineMedium, color = AlertRed)
-                Text("Solo cuentas OWNER o ADMIN validadas por el servidor pueden abrir este panel.", style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
-                Button(onClick = onBack, colors = ButtonDefaults.buttonColors(containerColor = NeonCyan, contentColor = VoidBlack)) {
-                    Text("VOLVER", style = MaterialTheme.typography.labelLarge)
+            if (isProfileLoading) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    CircularProgressIndicator(color = WarmGold)
+                    Text("CARGANDO PERFIL Y PERMISOS...", style = MaterialTheme.typography.titleMedium, color = WarmGold)
+                    Text("Verificando acceso del panel en el servidor.", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+                    Button(onClick = onBack, colors = ButtonDefaults.buttonColors(containerColor = PanelGlass, contentColor = TextPrimary)) {
+                        Text("VOLVER", style = MaterialTheme.typography.labelLarge)
+                    }
+                }
+            } else {
+                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Icon(Icons.Default.Block, contentDescription = "Acceso denegado", tint = AlertRed)
+                    Text("ACCESO DENEGADO", style = MaterialTheme.typography.headlineMedium, color = AlertRed)
+                    Text("Solo cuentas OWNER o ADMIN validadas por el servidor pueden abrir este panel.", style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
+                    Button(onClick = onBack, colors = ButtonDefaults.buttonColors(containerColor = NeonCyan, contentColor = VoidBlack)) {
+                        Text("VOLVER", style = MaterialTheme.typography.labelLarge)
+                    }
                 }
             }
         }
@@ -311,31 +324,51 @@ fun OwnerAdminPanelScreen(
                             }
                         } else {
                             LazyColumn(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                val isSelfTarget = !actorProfile?.userId.isNullOrBlank() && target.userId == actorProfile?.userId
+                                val isTargetOwner = target.permanentOwner || target.roleEnum == PlayerRole.OWNER
+                                val canEditTargetRole = !isSelfTarget && !isTargetOwner && canAccessOwnerPanel
                                 item {
                                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                         Text(target.displayName, style = MaterialTheme.typography.titleLarge, color = WarmGold)
                                         BadgeRow(target.badgeEnums)
                                     }
                                     Text(
-                                        "UID: ${target.userId.take(12)}... · ${target.playerCode} · ${target.coins}M / ${target.diamonds}D${if (target.permanentOwner) " · OWNER PERMANENTE PROTEGIDO" else ""}",
+                                        "UID: ${target.userId.take(12)}... · ${target.playerCode} · ${target.coins}M / ${target.diamonds}D${if (isTargetOwner) " · OWNER PROTEGIDO" else ""}",
                                         style = MaterialTheme.typography.labelSmall,
-                                        color = if (target.permanentOwner) HoloGreen else TextSecondary
+                                        color = if (isTargetOwner) HoloGreen else TextSecondary
                                     )
                                 }
                                 item {
-                                    Text(if (target.permanentOwner) "ROL VISUAL (PERMISO OWNER BLOQUEADO)" else "ROL DE CUENTA", style = MaterialTheme.typography.labelSmall, color = ElectricViolet)
+                                    val roleTitle = when {
+                                        isSelfTarget -> "ROL DE CUENTA (TU CUENTA · BLOQUEADO)"
+                                        isTargetOwner -> "ROL DE CUENTA (OWNER PROTEGIDO)"
+                                        !canAccessOwnerPanel -> "ROL DE CUENTA (SOLO OWNER)"
+                                        else -> "ROL DE CUENTA"
+                                    }
+                                    Text(roleTitle, style = MaterialTheme.typography.labelSmall, color = ElectricViolet)
                                     Row(horizontalArrangement = Arrangement.spacedBy(5.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
                                         PlayerRole.entries.forEach { role ->
-                                            val active = if (target.permanentOwner) target.displayRoleEnum == role else target.roleEnum == role
+                                            val active = target.roleEnum == role
                                             Button(
                                                 onClick = { onSetRole(role) },
-                                                enabled = !target.permanentOwner || canAccessOwnerPanel,
+                                                enabled = canEditTargetRole,
                                                 colors = ButtonDefaults.buttonColors(
                                                     containerColor = if (active) WarmGold else VoidBlack,
                                                     contentColor = if (active) VoidBlack else TextPrimary
                                                 )
                                             ) { Text(role.label, fontSize = 10.sp) }
                                         }
+                                    }
+                                    if (isSelfTarget || isTargetOwner) {
+                                        Text(
+                                            if (isSelfTarget) {
+                                                "No puedes cambiar tu propio rol desde Jugadores. Usa 'MI ROL VISUAL' arriba para cambiar solo la etiqueta visible."
+                                            } else {
+                                                "No se puede cambiar el rol de otro OWNER desde Jugadores."
+                                            },
+                                            fontSize = 9.sp,
+                                            color = WarmGold
+                                        )
                                     }
                                 }
                                 item {
@@ -372,6 +405,7 @@ fun OwnerAdminPanelScreen(
                                 item {
                                     Button(
                                         onClick = { onSetSuspended(!target.suspended) },
+                                        enabled = !isSelfTarget && !isTargetOwner,
                                         colors = ButtonDefaults.buttonColors(containerColor = if (target.suspended) HoloGreen else AlertRed, contentColor = VoidBlack),
                                         modifier = Modifier.fillMaxWidth().height(42.dp)
                                     ) {

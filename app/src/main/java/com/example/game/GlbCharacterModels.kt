@@ -131,7 +131,7 @@ object GlbModelCache {
     private const val MODELS_DIR = "glb_characters"
     private const val PREFS_NAME = "glb_model_cache_prefs"
     private const val KEY_CACHE_VERSION = "cache_version"
-    private const val CACHE_VERSION = 2
+    private const val CACHE_VERSION = 3
     private val GLB_MAGIC = byteArrayOf(0x67, 0x6C, 0x54, 0x46) // "glTF"
 
     private val client: OkHttpClient by lazy {

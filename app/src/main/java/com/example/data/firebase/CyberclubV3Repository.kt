@@ -22,6 +22,7 @@ import com.google.firebase.auth.auth
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.Query
 import com.google.firebase.firestore.snapshots
 import kotlinx.coroutines.CancellationException
@@ -49,6 +50,30 @@ class CyberclubV3Repository(private val db: FirebaseFirestore) {
 
     private fun requireUid(): String =
         auth.currentUser?.uid ?: throw IllegalStateException("Inicia sesión con Google.")
+
+    private fun DocumentSnapshot.readCurrency(field: String): Long =
+        (get(field) as? Number)?.toLong() ?: 0L
+
+    fun formatFirestoreError(error: Throwable?, fallback: String): String {
+        val fs = error?.let { err ->
+            generateSequence(err) { it.cause }
+                .filterIsInstance<FirebaseFirestoreException>()
+                .firstOrNull()
+        }
+        return when (fs?.code) {
+            FirebaseFirestoreException.Code.PERMISSION_DENIED ->
+                "Firebase rechazó la operación (PERMISSION_DENIED): ${fs.localizedMessage ?: "revisa reglas de seguridad o sesión de Google."}"
+            FirebaseFirestoreException.Code.UNAUTHENTICATED ->
+                "Tu sesión de Google expiró. Vuelve a iniciar sesión."
+            FirebaseFirestoreException.Code.UNAVAILABLE,
+            FirebaseFirestoreException.Code.DEADLINE_EXCEEDED ->
+                "Sin conexión con Firebase. Verifica tu internet e intenta de nuevo."
+            FirebaseFirestoreException.Code.ABORTED,
+            FirebaseFirestoreException.Code.FAILED_PRECONDITION ->
+                "Conflicto al guardar en Firebase (${fs.code.name}). Intenta de nuevo."
+            else -> error?.message?.takeIf { it.isNotBlank() } ?: fallback
+        }
+    }
 
     fun observeShopItems(): Flow<List<ShopItem>> = flow {
         requireUid()
@@ -562,69 +587,46 @@ class CyberclubV3Repository(private val db: FirebaseFirestore) {
 
     suspend fun setPlayerRole(actor: UserProfile, targetUid: String, targetName: String, role: PlayerRole): Result<Unit> = runCatchingV3 {
         val actorUid = requireUid()
+        if (targetUid == actorUid) {
+            throw IllegalStateException("No puedes cambiar tu propio rol desde Jugadores.")
+        }
         val targetSnap = db.collection("users").document(targetUid).get().await()
         val targetIsPermanent = targetSnap.getBoolean("permanentOwner") == true ||
-            db.collection("owner_registry").document(targetUid).get().await().exists()
+            runCatching { db.collection("owner_registry").document(targetUid).get().await().exists() }.getOrDefault(false)
+        val targetCurrentRole = PlayerRole.fromRaw(targetSnap.getString("role"))
+        val targetStaffRole = runCatching {
+            db.collection("staff_roles").document(targetUid).get().await().getString("role")
+        }.getOrNull()
 
-        // CRITICAL FIX: Permanent OWNER real role & staff_roles can NEVER be downgraded; only displayRole changes!
-        if (targetIsPermanent) {
-            db.collection("users").document(targetUid).update(
-                mapOf(
-                    "role" to PlayerRole.OWNER.id,
-                    "permanentOwner" to true,
-                    "displayRole" to role.id,
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
-            ).await()
-            db.collection("player_directory").document(targetUid).update(
-                mapOf(
-                    "role" to PlayerRole.OWNER.id,
-                    "permanentOwner" to true,
-                    "displayRole" to role.id,
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
-            ).await()
-            db.collection("staff_roles").document(targetUid).set(
-                mapOf("role" to PlayerRole.OWNER.id, "assignedBy" to actorUid, "updatedAt" to FieldValue.serverTimestamp())
-            ).await()
-            writeAudit(actorUid, actor, "SET_DISPLAY_ROLE", targetUid, targetName, "Rol visual -> ${role.id} (permisos OWNER protegidos)")
-        } else {
-            db.collection("users").document(targetUid).update(
-                mapOf("role" to role.id, "displayRole" to role.id, "updatedAt" to FieldValue.serverTimestamp())
-            ).await()
-            db.collection("player_directory").document(targetUid).update(
-                mapOf("role" to role.id, "displayRole" to role.id, "updatedAt" to FieldValue.serverTimestamp())
-            ).await()
-            if (role == PlayerRole.ADMIN || role == PlayerRole.OWNER) {
-                db.collection("staff_roles").document(targetUid).set(
-                    mapOf("role" to role.id, "assignedBy" to actorUid, "updatedAt" to FieldValue.serverTimestamp())
-                ).await()
-            } else {
-                db.collection("staff_roles").document(targetUid).delete().await()
-            }
-            writeAudit(actorUid, actor, "SET_ROLE", targetUid, targetName, "Rol -> ${role.id}")
+        if (targetIsPermanent || targetCurrentRole == PlayerRole.OWNER || targetStaffRole == PlayerRole.OWNER.id) {
+            throw IllegalStateException("El rol de un OWNER está protegido y no se puede cambiar desde Jugadores.")
         }
+
+        db.collection("users").document(targetUid).update(
+            mapOf("role" to role.id, "displayRole" to role.id, "updatedAt" to FieldValue.serverTimestamp())
+        ).await()
+        db.collection("player_directory").document(targetUid).update(
+            mapOf("role" to role.id, "displayRole" to role.id, "updatedAt" to FieldValue.serverTimestamp())
+        ).await()
+        if (role == PlayerRole.ADMIN || role == PlayerRole.OWNER) {
+            db.collection("staff_roles").document(targetUid).set(
+                mapOf("role" to role.id, "assignedBy" to actorUid, "updatedAt" to FieldValue.serverTimestamp())
+            ).await()
+        } else {
+            db.collection("staff_roles").document(targetUid).delete().await()
+        }
+        writeAudit(actorUid, actor, "SET_ROLE", targetUid, targetName, "Rol -> ${role.id}")
     }
 
     suspend fun setOwnDisplayRole(actor: UserProfile, displayRole: PlayerRole): Result<Unit> = runCatchingV3 {
         val uid = requireUid()
-        db.collection("users").document(uid).update(
-            mapOf(
-                "role" to PlayerRole.OWNER.id,
-                "permanentOwner" to true,
-                "displayRole" to displayRole.id,
-                "updatedAt" to FieldValue.serverTimestamp()
-            )
-        ).await()
-        db.collection("player_directory").document(uid).update(
-            mapOf(
-                "role" to PlayerRole.OWNER.id,
-                "permanentOwner" to true,
-                "displayRole" to displayRole.id,
-                "updatedAt" to FieldValue.serverTimestamp()
-            )
-        ).await()
-        writeAudit(uid, actor, "SWITCH_DISPLAY_ROLE", uid, actor.displayName, "Rol visible: ${displayRole.id} · Acceso OWNER permanente")
+        val visualUpdates = mapOf(
+            "displayRole" to displayRole.id,
+            "updatedAt" to FieldValue.serverTimestamp()
+        )
+        db.collection("users").document(uid).update(visualUpdates).await()
+        db.collection("player_directory").document(uid).update(visualUpdates).await()
+        writeAudit(uid, actor, "SWITCH_DISPLAY_ROLE", uid, actor.displayName, "Rol visual: ${displayRole.id} · Rol real y permisos intactos")
     }
 
     // --- V4.0 LOADOUT / BATTLE PASS / DAILY / ACHIEVEMENTS / CLANS / CHAT / LEADERBOARD ---
@@ -669,37 +671,205 @@ class CyberclubV3Repository(private val db: FirebaseFirestore) {
     suspend fun spendDiamondsForRoyale(
         diamondCost: Long,
         prizeSummary: String,
+        wonPrizeIds: List<String> = emptyList(),
+        grantedTier5Updates: Map<String, List<String>> = emptyMap(),
+        grantedTier4Updates: Map<String, List<String>> = emptyMap(),
         bonusCoins: Long = 0L,
         bonusDiamonds: Long = 0L
     ): Result<Unit> = runCatchingV3 {
         val uid = requireUid()
         val userRef = db.collection("users").document(uid)
+        val safeBonusCoins = bonusCoins.coerceIn(0L, 5000L)
+        val netCost = (diamondCost - bonusDiamonds).coerceAtLeast(1L)
+        require(netCost <= 500L) { "Gasto de diamantes fuera de límite por giro ($netCost)." }
+
+        var deductedNetDiamonds = 0L
         db.runTransaction { tx ->
             val snap = tx.get(userRef)
-            val diamonds = snap.getLong("diamonds") ?: 0L
-            val coins = snap.getLong("coins") ?: 0L
-            if (diamonds < diamondCost) {
-                throw IllegalStateException("Necesitas $diamondCost diamantes.")
+            if (!snap.exists()) {
+                throw IllegalStateException("Tu perfil aún no existe en Firebase. Espera unos segundos o reinicia sesión.")
             }
-            tx.update(
-                userRef,
-                mapOf(
-                    "diamonds" to (diamonds - diamondCost + bonusDiamonds).coerceAtLeast(0L),
-                    "coins" to (coins + bonusCoins).coerceAtLeast(0L),
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
+            val diamonds = snap.readCurrency("diamonds")
+            val coins = snap.readCurrency("coins")
+            if (diamonds < diamondCost) {
+                throw IllegalStateException("Diamantes insuficientes en Firebase ($diamonds ◆ < $diamondCost ◆).")
+            }
+            val newDiamonds = (diamonds - netCost).coerceAtLeast(0L)
+            if (newDiamonds >= diamonds) {
+                throw IllegalStateException("El saldo resultante de diamantes no es válido para las reglas de seguridad.")
+            }
+            deductedNetDiamonds = diamonds - newDiamonds
+
+            val existingWon = (snap.get("royaleWonIds") as? List<*>)
+                ?.mapNotNull { it as? String }
+                .orEmpty()
+            val mergedWon = (existingWon + wonPrizeIds).distinct().takeLast(100)
+
+            val updates = mutableMapOf<String, Any>(
+                "diamonds" to newDiamonds,
+                "coins" to (coins + safeBonusCoins).coerceAtLeast(0L),
+                "royaleWonIds" to mergedWon,
+                "updatedAt" to FieldValue.serverTimestamp()
             )
+            grantedTier5Updates.forEach { (field, newItems) ->
+                if (field in ROYALE_TIER5_LIST_FIELDS && newItems.isNotEmpty()) {
+                    val rawExisting = (snap.get(field) as? List<*>)?.mapNotNull { it as? String }
+                    val baseList = rawExisting ?: royaleDefaultListForField(field)
+                    val merged = (baseList + newItems).distinct().takeLast(royaleListLimitForField(field))
+                    if (merged != rawExisting) {
+                        updates[field] = merged
+                    }
+                }
+            }
+            tx.update(userRef, updates)
+
             val txRef = userRef.collection("transactions").document()
             tx.set(
                 txRef,
                 mapOf(
+                    "userId" to uid,
                     "type" to "ROYALE_SPIN",
                     "description" to prizeSummary.take(80),
-                    "coinsDelta" to bonusCoins,
-                    "diamondsDelta" to (bonusDiamonds - diamondCost),
+                    "coinsDelta" to safeBonusCoins,
+                    "diamondsDelta" to -deductedNetDiamonds,
                     "createdAt" to FieldValue.serverTimestamp()
                 )
             )
+        }.await()
+
+        if (grantedTier4Updates.any { it.key in ROYALE_TIER4_LIST_FIELDS && it.value.isNotEmpty() }) {
+            try {
+                db.runTransaction { tx ->
+                    val snap = tx.get(userRef)
+                    if (!snap.exists()) {
+                        throw IllegalStateException("No se encontró el perfil para guardar armas/skins del premio.")
+                    }
+                    val updates = mutableMapOf<String, Any>(
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                    var hasChanges = false
+                    grantedTier4Updates.forEach { (field, newItems) ->
+                        if (field in ROYALE_TIER4_LIST_FIELDS && newItems.isNotEmpty()) {
+                            val rawExisting = (snap.get(field) as? List<*>)?.mapNotNull { it as? String }
+                            val baseList = rawExisting ?: royaleDefaultListForField(field)
+                            val merged = (baseList + newItems).distinct().takeLast(royaleListLimitForField(field))
+                            if (merged != rawExisting) {
+                                updates[field] = merged
+                                hasChanges = true
+                            }
+                        }
+                    }
+                    if (hasChanges) {
+                        tx.update(userRef, updates)
+                    }
+                }.await()
+            } catch (t4Err: Exception) {
+                if (t4Err is CancellationException) throw t4Err
+                runCatching {
+                    if (deductedNetDiamonds > 0L) {
+                        db.runTransaction { tx ->
+                            val snap = tx.get(userRef)
+                            if (snap.exists()) {
+                                val curDiamonds = snap.readCurrency("diamonds")
+                                tx.update(
+                                    userRef,
+                                    mapOf(
+                                        "diamonds" to (curDiamonds + deductedNetDiamonds).coerceAtMost(9_999_999L),
+                                        "updatedAt" to FieldValue.serverTimestamp()
+                                    )
+                                )
+                            }
+                        }.await()
+                    }
+                    if (safeBonusCoins > 0L) {
+                        db.runTransaction { tx ->
+                            val snap = tx.get(userRef)
+                            if (snap.exists()) {
+                                val curCoins = snap.readCurrency("coins")
+                                if (curCoins > 0L) {
+                                    tx.update(
+                                        userRef,
+                                        mapOf(
+                                            "coins" to (curCoins - safeBonusCoins).coerceAtLeast(0L),
+                                            "updatedAt" to FieldValue.serverTimestamp()
+                                        )
+                                    )
+                                }
+                            }
+                        }.await()
+                    }
+                    if (wonPrizeIds.isNotEmpty()) {
+                        saveRoyaleProgress(bannerId = "", excludedIds = null, clearBannerPrizeIds = wonPrizeIds)
+                    }
+                }
+                throw t4Err
+            }
+        }
+    }
+
+    private fun royaleDefaultListForField(field: String): List<String> = when (field) {
+        "ownedWeapons" -> listOf("pulse_pistol", "volt_smg", "cyber_ar", "plasma_shotgun", "neon_sniper", "neon_katana", "emp_grenade")
+        "ownedSkins" -> listOf(GameCatalog.DEFAULT_SKIN_ID)
+        "ownedEmotes" -> listOf("wave_neon")
+        "ownedGliders" -> listOf("glider_cyber")
+        "ownedBackpacks" -> listOf("pack_basic")
+        "ownedPets" -> listOf("pet_kitsune")
+        "unlockedFrames" -> listOf("frame_neon_cyan")
+        else -> emptyList()
+    }
+
+    private fun royaleListLimitForField(field: String): Int = when (field) {
+        "ownedSkins" -> 150
+        "ownedEmotes" -> 100
+        "ownedPets" -> 40
+        else -> 60
+    }
+
+    private companion object {
+        val ROYALE_TIER5_LIST_FIELDS = setOf(
+            "ownedEmotes", "ownedAccessories", "ownedGliders", "ownedBackpacks", "ownedPets", "unlockedFrames"
+        )
+        val ROYALE_TIER4_LIST_FIELDS = setOf("ownedWeapons", "ownedSkins")
+    }
+
+    suspend fun saveRoyaleProgress(
+        bannerId: String,
+        excludedIds: List<String>? = null,
+        clearBannerPrizeIds: List<String>? = null
+    ): Result<Unit> = runCatchingV3 {
+        val uid = requireUid()
+        val userRef = db.collection("users").document(uid)
+        db.runTransaction { tx ->
+            val snap = tx.get(userRef)
+            if (!snap.exists()) {
+                throw IllegalStateException("Tu perfil aún no existe en Firebase.")
+            }
+            val updates = mutableMapOf<String, Any>(
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            if (excludedIds != null) {
+                val rawMap = snap.get("royaleExcludedByBanner") as? Map<*, *>
+                val nextExcluded = mutableMapOf<String, List<String>>()
+                rawMap?.forEach { (k, v) ->
+                    val key = k as? String ?: return@forEach
+                    val list = (v as? List<*>)?.mapNotNull { it as? String }.orEmpty()
+                    nextExcluded[key] = list.distinct().take(4)
+                }
+                if (excludedIds.isEmpty()) {
+                    nextExcluded.remove(bannerId)
+                } else {
+                    nextExcluded[bannerId] = excludedIds.distinct().take(2)
+                }
+                updates["royaleExcludedByBanner"] = nextExcluded
+            }
+            if (clearBannerPrizeIds != null) {
+                val existingWon = (snap.get("royaleWonIds") as? List<*>)
+                    ?.mapNotNull { it as? String }
+                    .orEmpty()
+                val removeSet = clearBannerPrizeIds.toSet()
+                updates["royaleWonIds"] = existingWon.filterNot { it in removeSet }
+            }
+            tx.update(userRef, updates)
         }.await()
     }
 
@@ -840,6 +1010,48 @@ class CyberclubV3Repository(private val db: FirebaseFirestore) {
             }
             tx.update(userRef, updates)
         }.await()
+    }
+
+    suspend fun claimMission(
+        missionId: String,
+        coins: Long,
+        diamonds: Long,
+        xp: Long
+    ): Result<Unit> = runCatchingV3 {
+        val uid = requireUid()
+        val userRef = db.collection("users").document(uid)
+        db.runTransaction { tx ->
+            val snap = tx.get(userRef)
+            @Suppress("UNCHECKED_CAST")
+            val claimed = (snap.get("claimedMissions") as? List<String>)?.toMutableList() ?: mutableListOf()
+            if (missionId in claimed) throw IllegalStateException("Misión ya reclamada.")
+            claimed.add(missionId)
+            val curCoins = snap.getLong("coins") ?: 0L
+            val curDiamonds = snap.getLong("diamonds") ?: 0L
+            val curXp = snap.getLong("battlePassXp") ?: 0L
+            tx.update(
+                userRef,
+                mapOf(
+                    "claimedMissions" to claimed,
+                    "coins" to curCoins + coins,
+                    "diamonds" to curDiamonds + diamonds,
+                    "battlePassXp" to curXp + xp,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
+        }.await()
+    }
+
+    suspend fun updateMissionResetState(claimed: List<String>, dayKey: String, weekKey: String): Result<Unit> = runCatchingV3 {
+        val uid = requireUid()
+        db.collection("users").document(uid).update(
+            mapOf(
+                "claimedMissions" to claimed,
+                "missionResetDay" to dayKey,
+                "missionResetWeek" to weekKey,
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+        ).await()
     }
 
     suspend fun updateEvolutionProfile(

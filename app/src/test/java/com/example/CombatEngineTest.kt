@@ -354,7 +354,7 @@ class CombatEngineTest {
         // 3. Pets (4), Titles (10), Frames (6), Tournament rounds (3)
         assertEquals(4, com.example.data.model.EvolutionCatalog.pets.size)
         assertEquals(10, com.example.data.model.EvolutionCatalog.titles.size)
-        assertEquals(6, com.example.data.model.EvolutionCatalog.frames.size)
+        assertEquals(7, com.example.data.model.EvolutionCatalog.frames.size)
         assertEquals(3, com.example.data.model.EvolutionCatalog.tournamentRounds.size)
 
         // 4. Achievement progress & Mastery helper check

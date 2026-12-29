@@ -9,9 +9,12 @@ import com.example.data.model.GameEvent
 import com.example.data.model.GameMode
 import com.example.data.model.MatchHistoryRecord
 import com.example.data.model.MatchResult
+import com.example.data.model.MatchRewardPolicy
+import com.example.data.model.MatchSaveOutcome
 import com.example.data.model.PlayerDirectoryEntry
 import com.example.data.model.PlayerRole
 import com.example.data.model.RewardCode
+import com.example.data.model.TournamentRoundDef
 import com.example.data.model.UserProfile
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseUser
@@ -116,8 +119,8 @@ class CyberclubRepository(private val db: FirebaseFirestore) {
                 ensurePermanentOwnerRegistry(uid)
                 val curRole = snap.getString("role")
                 val curPerm = snap.getBoolean("permanentOwner") == true
+                val preservedDisplay = snap.getString("displayRole")?.takeIf { it.isNotBlank() } ?: (curRole ?: PlayerRole.OWNER.id)
                 if (curRole != PlayerRole.OWNER.id || !curPerm) {
-                    val preservedDisplay = snap.getString("displayRole")?.takeIf { it.isNotBlank() } ?: (curRole ?: PlayerRole.OWNER.id)
                     userRef.update(
                         mapOf(
                             "role" to PlayerRole.OWNER.id,
@@ -126,6 +129,11 @@ class CyberclubRepository(private val db: FirebaseFirestore) {
                             "updatedAt" to FieldValue.serverTimestamp()
                         )
                     ).await()
+                }
+                val dirSnap = runCatching { dirRef.get().await() }.getOrNull()
+                if (dirSnap != null && dirSnap.exists() &&
+                    (dirSnap.getString("role") != PlayerRole.OWNER.id || dirSnap.getBoolean("permanentOwner") != true)
+                ) {
                     dirRef.update(
                         mapOf(
                             "role" to PlayerRole.OWNER.id,
@@ -158,6 +166,32 @@ class CyberclubRepository(private val db: FirebaseFirestore) {
                 .catch { error ->
                     logStreamError(error, OperationType.GET, path, uid)
                     throw error
+                }
+        )
+    }
+
+    fun observeMyOwnerRegistry(uid: String): Flow<Boolean> = flow {
+        require(uid.isNotBlank())
+        emitAll(
+            db.collection("owner_registry").document(uid)
+                .snapshots()
+                .map { snap -> snap.exists() && snap.getBoolean("permanentOwner") == true }
+                .catch { error ->
+                    if (error is CancellationException) throw error
+                    emit(false)
+                }
+        )
+    }
+
+    fun observeMyStaffRole(uid: String): Flow<String?> = flow {
+        require(uid.isNotBlank())
+        emitAll(
+            db.collection("staff_roles").document(uid)
+                .snapshots()
+                .map { snap -> if (snap.exists()) snap.getString("role") else null }
+                .catch { error ->
+                    if (error is CancellationException) throw error
+                    emit(null)
                 }
         )
     }
@@ -219,80 +253,223 @@ class CyberclubRepository(private val db: FirebaseFirestore) {
     }
 
     suspend fun recordMatchResult(result: MatchResult): Result<Unit> {
+        val fallbackId = "m_${System.currentTimeMillis()}_${UUID.randomUUID().toString().replace("-", "").take(8)}"
+        return recordMatchResultIdempotent(fallbackId, result, null).map { }
+    }
+
+    suspend fun recordMatchResultIdempotent(
+        submissionId: String,
+        result: MatchResult,
+        completedRound: TournamentRoundDef?
+    ): Result<MatchSaveOutcome> {
+        val totals = MatchRewardPolicy.computeTotals(result, completedRound)
+        if (!totals.shouldPersist) {
+            return Result.success(
+                MatchSaveOutcome(
+                    xpAdded = 0L,
+                    battlePassXpAdded = 0L,
+                    coinsAdded = 0L,
+                    diamondsAdded = 0L,
+                    appliedRpDelta = 0L,
+                    newRankPoints = 0L
+                )
+            )
+        }
         var path = "users/unauthenticated/matches"
         return try {
             val uid = requireUserId()
-            val matchRef = db.collection("users").document(uid).collection("matches").document()
+            val safeId = submissionId.replace(Regex("[^A-Za-z0-9_-]"), "").take(80)
+                .ifBlank { "m_${System.currentTimeMillis()}" }
+            val userRef = db.collection("users").document(uid)
+            val matchRef = userRef.collection("matches").document(safeId)
+            val dirRef = db.collection("player_directory").document(uid)
+            val rewardTxRef = userRef.collection("transactions").document("mr_$safeId")
+
             path = matchRef.path
-            val payload = mapOf(
-                "mode" to result.mode.name,
-                "mapId" to result.mapId.name,
-                "victory" to result.victory,
-                "kills" to result.kills.coerceIn(0, 100),
-                "deaths" to result.deaths.coerceIn(0, 100),
-                "damage" to result.damage.coerceIn(0, 50000),
-                "accuracyPct" to result.accuracyPct.coerceIn(0, 100),
-                "roundsWon" to result.roundsWon.coerceIn(0, 10),
-                "roundsLost" to result.roundsLost.coerceIn(0, 10),
-                "durationSec" to result.durationSec.coerceIn(0, 3600),
-                "placement" to result.placement.coerceIn(1, 100),
-                "rpDelta" to result.rpDelta,
-                "createdAt" to FieldValue.serverTimestamp()
-            )
-            matchRef.set(payload).await()
+            val (appliedRp, newRankPoints) = db.runTransaction { tx ->
+                val matchSnap = tx.get(matchRef)
+                val userSnap = tx.get(userRef)
+                val dirSnap = tx.get(dirRef)
 
-            val winInc = if (result.victory) 1L else 0L
-            val userDocRef = db.collection("users").document(uid)
-            val isDuel = result.mode == GameMode.DUEL_1V1 || result.mode == GameMode.DUEL_2V2
-            val currentSnap = if (isDuel) runCatching { userDocRef.get().await() }.getOrNull() else null
-            val currentDuelRp = currentSnap?.getLong("duelRankPoints") ?: 100L
-            val nextDuelRp = (currentDuelRp + result.rpDelta).coerceAtLeast(0L)
-
-            val statUpdates = mutableMapOf<String, Any>(
-                "kills" to FieldValue.increment(result.kills.toLong()),
-                "wins" to FieldValue.increment(winInc),
-                "matchesPlayed" to FieldValue.increment(1L),
-                "xp" to FieldValue.increment(result.xpEarned.coerceAtLeast(0L)),
-                "battlePassXp" to FieldValue.increment((result.xpEarned * 0.85).toLong().coerceAtLeast(0L)),
-                "rankPoints" to FieldValue.increment(result.rpDelta),
-                "mapsPlayed" to FieldValue.arrayUnion(result.mapId.name),
-                "updatedAt" to FieldValue.serverTimestamp()
-            )
-            if (isDuel) {
-                statUpdates["duelRankPoints"] = nextDuelRp
-            }
-            if (result.victory) {
-                statUpdates["characterWinsMap.${result.characterIdUsed.id}"] = FieldValue.increment(1L)
-            }
-            result.weaponKills.forEach { (weaponId, count) ->
-                if (weaponId.isNotBlank() && count > 0) {
-                    statUpdates["weaponKillsMap.$weaponId"] = FieldValue.increment(count.toLong())
+                if (matchSnap.exists()) {
+                    val curRp = (userSnap.getLong("rankPoints") ?: 0L).coerceAtLeast(0L)
+                    val prevDelta = matchSnap.getLong("rpDelta") ?: totals.rawRpDelta
+                    return@runTransaction prevDelta to curRp
                 }
-            }
-            userDocRef.update(statUpdates).await()
-            if (result.coinsEarned > 0L) {
-                db.collection("users").document(uid).update(
+
+                if (!userSnap.exists()) {
+                    throw IllegalStateException("Tu perfil aún no está listo en Firebase. Reintenta.")
+                }
+
+                val curKills = (userSnap.getLong("kills") ?: 0L).coerceAtLeast(0L)
+                val curWins = (userSnap.getLong("wins") ?: 0L).coerceAtLeast(0L)
+                val curMatches = (userSnap.getLong("matchesPlayed") ?: 0L).coerceAtLeast(0L)
+                val curXp = (userSnap.getLong("xp") ?: 0L).coerceAtLeast(0L)
+                val curBpXp = (userSnap.getLong("battlePassXp") ?: 0L).coerceAtLeast(0L)
+                val curRp = (userSnap.getLong("rankPoints") ?: 0L).coerceAtLeast(0L)
+                val (nextRp, rpDeltaApplied) = MatchRewardPolicy.clampRankPoints(curRp, totals.rawRpDelta)
+                val curDuelRp = (userSnap.getLong("duelRankPoints") ?: 100L).coerceAtLeast(0L)
+                val (nextDuelRp, _) = MatchRewardPolicy.clampRankPoints(curDuelRp, totals.rawRpDelta)
+
+                val nextWeapons = mutableMapOf<String, Long>()
+                (userSnap.get("weaponKillsMap") as? Map<*, *>)?.forEach { (k, v) ->
+                    val key = k as? String
+                    val num = (v as? Number)?.toLong()
+                    if (!key.isNullOrBlank() && num != null && num >= 0L) nextWeapons[key] = num
+                }
+                result.weaponKills.forEach { (weaponId, count) ->
+                    if (weaponId.isNotBlank() && count > 0) {
+                        nextWeapons[weaponId] = (nextWeapons[weaponId] ?: 0L) + count.toLong()
+                    }
+                }
+
+                val nextChars = mutableMapOf<String, Long>()
+                (userSnap.get("characterWinsMap") as? Map<*, *>)?.forEach { (k, v) ->
+                    val key = k as? String
+                    val num = (v as? Number)?.toLong()
+                    if (!key.isNullOrBlank() && num != null && num >= 0L) nextChars[key] = num
+                }
+                if (result.victory) {
+                    val chId = result.characterIdUsed.id
+                    nextChars[chId] = (nextChars[chId] ?: 0L) + 1L
+                }
+
+                val nextMaps = ((userSnap.get("mapsPlayed") as? List<*>)
+                    ?.filterIsInstance<String>().orEmpty() + result.mapId.name).distinct()
+
+                tx.set(
+                    matchRef,
                     mapOf(
-                        "coins" to FieldValue.increment(result.coinsEarned.coerceIn(0L, 2000L)),
-                        "updatedAt" to FieldValue.serverTimestamp()
+                        "mode" to result.mode.name,
+                        "mapId" to result.mapId.name,
+                        "victory" to result.victory,
+                        "kills" to result.kills.coerceIn(0, 100),
+                        "deaths" to result.deaths.coerceIn(0, 100),
+                        "damage" to result.damage.coerceIn(0, 50000),
+                        "accuracyPct" to result.accuracyPct.coerceIn(0, 100),
+                        "roundsWon" to result.roundsWon.coerceIn(0, 10),
+                        "roundsLost" to result.roundsLost.coerceIn(0, 10),
+                        "durationSec" to result.durationSec.coerceIn(0, 3600),
+                        "placement" to result.placement.coerceIn(1, 100),
+                        "rpDelta" to rpDeltaApplied,
+                        "createdAt" to FieldValue.serverTimestamp()
                     )
-                ).await()
-            }
-            db.collection("player_directory").document(uid).update(
-                mapOf(
-                    "kills" to FieldValue.increment(result.kills.toLong()),
-                    "wins" to FieldValue.increment(winInc),
-                    "matchesPlayed" to FieldValue.increment(1L),
-                    "rankPoints" to FieldValue.increment(result.rpDelta),
+                )
+
+                val statUpdates = mutableMapOf<String, Any>(
+                    "kills" to (curKills + totals.killsInc),
+                    "wins" to (curWins + totals.winInc),
+                    "matchesPlayed" to (curMatches + 1L),
+                    "xp" to (curXp + totals.xpAdded),
+                    "battlePassXp" to (curBpXp + totals.battlePassXpAdded),
+                    "rankPoints" to nextRp,
+                    "weaponKillsMap" to nextWeapons,
+                    "characterWinsMap" to nextChars,
+                    "mapsPlayed" to nextMaps,
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
-            ).await()
-            Result.success(Unit)
+                if (totals.isDuel) {
+                    statUpdates["duelRankPoints"] = nextDuelRp
+                }
+                if (totals.isFinalChampion) {
+                    val curTourWins = (userSnap.getLong("tournamentsWon") ?: 0L).coerceAtLeast(0L)
+                    statUpdates["tournamentsWon"] = curTourWins + 1L
+                }
+                tx.update(userRef, statUpdates)
+
+                if (dirSnap.exists()) {
+                    val dirKills = (dirSnap.getLong("kills") ?: 0L).coerceAtLeast(0L)
+                    val dirWins = (dirSnap.getLong("wins") ?: 0L).coerceAtLeast(0L)
+                    val dirMatches = (dirSnap.getLong("matchesPlayed") ?: 0L).coerceAtLeast(0L)
+                    val dirRp = (dirSnap.getLong("rankPoints") ?: 0L).coerceAtLeast(0L)
+                    val (nextDirRp, _) = MatchRewardPolicy.clampRankPoints(dirRp, totals.rawRpDelta)
+                    tx.update(
+                        dirRef,
+                        mapOf(
+                            "kills" to (dirKills + totals.killsInc),
+                            "wins" to (dirWins + totals.winInc),
+                            "matchesPlayed" to (dirMatches + 1L),
+                            "rankPoints" to nextDirRp,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                }
+
+                rpDeltaApplied to nextRp
+            }.await()
+
+            if (totals.coinsAdded > 0L || totals.diamondsAdded > 0L || totals.isFinalChampion) {
+                path = rewardTxRef.path
+                db.runTransaction { tx ->
+                    val rewardTxSnap = tx.get(rewardTxRef)
+                    val userSnap = tx.get(userRef)
+                    if (rewardTxSnap.exists()) {
+                        return@runTransaction
+                    }
+                    val curCoins = (userSnap.getLong("coins") ?: 0L).coerceAtLeast(0L)
+                    val curDiamonds = (userSnap.getLong("diamonds") ?: 0L).coerceAtLeast(0L)
+                    val rewardUpdates = mutableMapOf<String, Any>(
+                        "coins" to (curCoins + totals.coinsAdded),
+                        "diamonds" to (curDiamonds + totals.diamondsAdded),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                    if (totals.isFinalChampion) {
+                        val titles = ((userSnap.get("unlockedTitles") as? List<*>)
+                            ?.filterIsInstance<String>() ?: listOf("title_rookie")).toMutableList()
+                        if ("title_champion" !in titles) titles.add("title_champion")
+                        val frames = ((userSnap.get("unlockedFrames") as? List<*>)
+                            ?.filterIsInstance<String>() ?: listOf("frame_neon_cyan")).toMutableList()
+                        if ("frame_starlight" !in frames) frames.add("frame_starlight")
+                        rewardUpdates["unlockedTitles"] = titles
+                        rewardUpdates["unlockedFrames"] = frames
+                    }
+                    tx.update(userRef, rewardUpdates)
+                    tx.set(
+                        rewardTxRef,
+                        mapOf(
+                            "userId" to uid,
+                            "type" to if (totals.isTournamentWin) "TOURNAMENT_REWARD" else "MATCH_REWARD",
+                            "coinsDelta" to totals.coinsAdded,
+                            "diamondsDelta" to totals.diamondsAdded,
+                            "description" to "Recompensa ${result.mode.shortLabel}",
+                            "createdAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                }.await()
+            }
+
+            Result.success(
+                MatchSaveOutcome(
+                    xpAdded = totals.xpAdded,
+                    battlePassXpAdded = totals.battlePassXpAdded,
+                    coinsAdded = totals.coinsAdded,
+                    diamondsAdded = totals.diamondsAdded,
+                    appliedRpDelta = appliedRp,
+                    newRankPoints = newRankPoints
+                )
+            )
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.WRITE, path)
-            Result.failure(e)
+            Result.failure(IllegalStateException(formatMatchSaveError(e), e))
+        }
+    }
+
+    private fun formatMatchSaveError(error: Throwable): String {
+        val fs = generateSequence(error) { it.cause }
+            .filterIsInstance<FirebaseFirestoreException>()
+            .firstOrNull()
+        return when (fs?.code) {
+            FirebaseFirestoreException.Code.PERMISSION_DENIED ->
+                "Sin permisos para guardar la partida en Firebase."
+            FirebaseFirestoreException.Code.UNAVAILABLE,
+            FirebaseFirestoreException.Code.DEADLINE_EXCEEDED ->
+                "Sin conexión con Firebase. Verifica internet y pulsa Reintentar."
+            FirebaseFirestoreException.Code.ABORTED ->
+                "Conflicto temporal al guardar. Pulsa Reintentar."
+            else -> error.message?.takeIf { it.isNotBlank() }
+                ?: "Error al guardar la recompensa en Firebase."
         }
     }
 

@@ -33,6 +33,8 @@
         "weaponKillsMap": { "type": "object" },
         "characterWinsMap": { "type": "object" },
         "mapsPlayed": { "type": "array" },
+        "royaleWonIds": { "type": "array", "description": "Persisted Luck Royale prize IDs won by the player." },
+        "royaleExcludedByBanner": { "type": "object", "description": "Persisted per-banner Luck Royale excluded prize IDs." },
         "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp on creation." },
         "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp on update." }
       },

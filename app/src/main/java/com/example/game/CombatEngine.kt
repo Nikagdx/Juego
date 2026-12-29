@@ -612,7 +612,7 @@ class CombatEngine(
         if (!player.grounded || player.slideCooldown > 0f || player.slideTimer > 0f) return false
         val forward = Vec3(-sin(player.yaw), 0f, -cos(player.yaw))
         player.slideDir = forward
-        player.slideTimer = 0.48f
+        player.slideTimer = 0.8f
         player.slideCooldown = if (player.character.id == CharacterId.KAIRO || player.character.id == CharacterId.SHADOW) 1.3f else 2.1f
         player.crouching = true
         spawnSparks(player.pos + Vec3(0f, 0.1f, 0f), player.character.neonTrimColor, 6)
@@ -1545,7 +1545,12 @@ class CombatEngine(
         f.healAnimTimer = max(0f, f.healAnimTimer - dt)
         f.fireCooldownSec = max(0f, f.fireCooldownSec - dt)
         f.sensorHighlightSec = max(0f, f.sensorHighlightSec - dt)
-        f.slideTimer = max(0f, f.slideTimer - dt)
+        if (f.slideTimer > 0f) {
+            f.slideTimer = max(0f, f.slideTimer - dt)
+            if (f.slideTimer == 0f) {
+                f.crouching = false
+            }
+        }
         f.slideCooldown = max(0f, f.slideCooldown - dt)
         f.timeSinceDamaged += dt
 
@@ -2275,22 +2280,22 @@ class CombatEngine(
         val res = MatchResult(
             mode = mode,
             mapId = mapId,
-            victory = true,
+            victory = false,
             kills = totalKills,
             deaths = totalDeaths,
             damage = totalDamage,
             shotsFired = shotsFired,
             shotsHit = shotsHit,
-            roundsWon = if (totalKills > 0) 1 else 0,
+            roundsWon = 0,
             roundsLost = 0,
             durationSec = totalMatchSec.toInt().coerceAtLeast(1),
             botDifficulty = botDifficulty,
             placement = 1,
             totalPlayers = totalBrPlayers,
-            xpEarned = 60L + totalKills * 15L,
+            xpEarned = 0L,
             rpDelta = 0L,
-            coinsEarned = 50L + totalKills * 10L,
-            weaponKills = playerWeaponKills.toMap(),
+            coinsEarned = 0L,
+            weaponKills = emptyMap(),
             characterIdUsed = playerCharacter.id,
             replayEvents = replayLog.toList()
         )

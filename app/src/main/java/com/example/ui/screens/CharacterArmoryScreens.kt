@@ -635,7 +635,7 @@ fun ArmoryScreen(
     val mastery = remember(focused, weaponKillsMap) {
         EvolutionCatalog.weaponMastery(focused, UserProfile(weaponKillsMap = weaponKillsMap))
     }
-    val isOwned = ownedWeapons.isEmpty() || ownedWeapons.contains(focused.id) || focused.id != "rail_nova"
+    val isOwned = ownedWeapons.isEmpty() || ownedWeapons.contains(focused.id) || focused.id == "pulse_pistol"
 
     Column(
         modifier = Modifier
@@ -775,6 +775,7 @@ fun ArmoryScreen(
                         modifier = Modifier.fillMaxWidth().height(48.dp).testTag("equip_weapon_button")
                     ) {
                         val label = when {
+                            !isOwned && focused.id in setOf("aegis_rifle", "eclipse_smg") -> "EN LUCK ROYALE"
                             !isOwned -> "DESBLOQUEAR EN TIENDA"
                             focused.id == equippedWeaponId -> "EQUIPADA"
                             else -> "EQUIPAR ARMA"

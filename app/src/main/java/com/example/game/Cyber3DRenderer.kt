@@ -488,7 +488,7 @@ class Cyber3DRenderer(
             drawHumanoid3D(
                 pos = b.pos, yaw = b.yaw, charDef = b.character, skin = botSkin, weapon = if (b.isDummy) null else b.weapon,
                 animPhase = b.animPhase, isMoving = b.vel.lengthSq() > 0.25f || b.isMovingDummy,
-                crouching = b.crouching || b.downed, sliding = false, celebrating = false, cloaked = false,
+                crouching = b.crouching || b.downed, sliding = b.slideTimer > 0f, celebrating = false, cloaked = false,
                 shieldActive = b.isDummy || b.shield > 0f || b.downed, overcharge = false, hitFlash = b.hitFlash,
                 recoil = b.recoilKick, muzzle = b.muzzleFlash, sensorHighlight = b.sensorHighlightSec > 0f
             )

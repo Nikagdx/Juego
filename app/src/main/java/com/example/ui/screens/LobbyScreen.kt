@@ -180,6 +180,8 @@ fun LobbyScreen(
     onUnlockPassPremium: ((String) -> Unit) -> Unit = {},
     onClaimPassReward: (level: Int, track: PassTrack, onDone: (String) -> Unit) -> Unit = { _, _, _ -> },
     onSpinRoyale: ((bannerId: String, count: Int, excludedIds: List<String>, onDone: (RoyaleSpinResult?) -> Unit) -> Unit)? = null,
+    onSaveRoyaleExclusions: ((bannerId: String, excludedIds: List<String>, onDone: (String?) -> Unit) -> Unit)? = null,
+    onResetRoyaleBanner: ((bannerId: String, onDone: (String?) -> Unit) -> Unit)? = null,
     previewController: Cyber3DPreviewController = rememberCyber3DPreviewController()
 ) {
     LaunchedEffect(selectedCharacterId) {
@@ -542,7 +544,8 @@ fun LobbyScreen(
                             Text(if (canAccessOwnerPanel) "OWNER" else "ADMIN", fontSize = 8.5.sp, color = TextPrimary, fontWeight = FontWeight.SemiBold, maxLines = 1)
                         }
                     }
-                    if (isGuest) {
+                    val showLinkGoogle = false
+                    if (isGuest && showLinkGoogle) {
                         Box(
                             modifier = Modifier
                                 .minimumInteractiveComponentSize()
@@ -885,18 +888,14 @@ fun LobbyScreen(
         }
 
         if (showLuckRoyaleModal) {
-            val ownedRoyaleIds = remember(profile) {
-                buildSet {
-                    profile?.ownedSkins?.let(::addAll)
-                    profile?.ownedWeapons?.let(::addAll)
-                    profile?.ownedPets?.let(::addAll)
-                    profile?.ownedEmotes?.let(::addAll)
-                }
-            }
             LuckRoyaleOverlayModal(
                 diamondsBalance = profile?.diamonds ?: 0L,
-                ownedIds = ownedRoyaleIds,
+                ownedIds = RoyaleRewardCatalog.ownedPrizeIds(profile),
+                savedWonIds = profile?.royaleWonIds?.toSet().orEmpty(),
+                savedExcludedByBanner = profile?.royaleExcludedByBanner.orEmpty(),
                 onSpinRoyale = onSpinRoyale,
+                onSaveExclusions = onSaveRoyaleExclusions,
+                onResetBanner = onResetRoyaleBanner,
                 onDismiss = { showLuckRoyaleModal = false }
             )
         }

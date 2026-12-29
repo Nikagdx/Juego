@@ -340,7 +340,10 @@ private fun AuthenticatedGameHost(
     )
 
     val screen by vm.screen.collectAsStateWithLifecycle()
-    val profile by vm.profile.collectAsStateWithLifecycle()
+    val profile by vm.effectiveProfileState.collectAsStateWithLifecycle()
+    val isProfileLoading by vm.isProfileLoading.collectAsStateWithLifecycle()
+    val canAccessAdminPanel by vm.canAccessAdminPanelState.collectAsStateWithLifecycle()
+    val canAccessOwnerPanel by vm.canAccessOwnerPanelState.collectAsStateWithLifecycle()
     val history by vm.matchHistory.collectAsStateWithLifecycle()
     val localReplays by vm.localReplays.collectAsStateWithLifecycle()
     val events by vm.activeEvents.collectAsStateWithLifecycle()
@@ -381,6 +384,8 @@ private fun AuthenticatedGameHost(
     val customRoomConfig by vm.customRoomConfig.collectAsStateWithLifecycle()
     val tournamentRoundIndex by vm.tournamentRoundIndex.collectAsStateWithLifecycle()
     val tournamentChampion by vm.tournamentChampion.collectAsStateWithLifecycle()
+    val matchRewardSaveState by vm.matchRewardSaveState.collectAsStateWithLifecycle()
+    val isTournamentMatch by vm.isTournamentMatch.collectAsStateWithLifecycle()
 
     val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner, screen) {
@@ -421,8 +426,8 @@ private fun AuthenticatedGameHost(
                 events = events,
                 chatMessages = chatMessages,
                 unreadMails = unreadMails,
-                canAccessAdminPanel = vm.hasAdminPanelAccess(profile),
-                canAccessOwnerPanel = vm.hasOwnerPanelAccess(profile),
+                canAccessAdminPanel = canAccessAdminPanel,
+                canAccessOwnerPanel = canAccessOwnerPanel,
                 dailyReady = profile?.lastDailyClaimDay != vm.todayKey(),
                 isGuest = isGuest,
                 appConfig = appConfig,
@@ -445,7 +450,9 @@ private fun AuthenticatedGameHost(
                     val tier = com.example.ui.screens.buildBattlePassTierForLevel(level)
                     vm.claimBattlePassTier(tier, track == com.example.ui.screens.PassTrack.PREMIUM, onDone)
                 },
-                onSpinRoyale = vm::spinLuckRoyale
+                onSpinRoyale = vm::spinLuckRoyale,
+                onSaveRoyaleExclusions = vm::saveLuckRoyaleExclusions,
+                onResetRoyaleBanner = vm::resetLuckRoyaleBanner
             )
             AppScreen.CHARACTERS -> CharacterSelectScreen(
                 equippedCharacterId = localCharacter,
@@ -484,6 +491,8 @@ private fun AuthenticatedGameHost(
                 onEquipPet = vm::equipPet,
                 onEquipWeapon = vm::equipWeapon,
                 onEquipBanner = vm::equipFrame,
+                onEquipGlider = vm::equipGlider,
+                onEquipBackpack = vm::equipBackpack,
                 onBack = vm::backToLobby
             )
             AppScreen.SHOP -> com.example.ui.screens.ShopScreen(
@@ -499,6 +508,8 @@ private fun AuthenticatedGameHost(
                 onBuyItem = vm::buyShopItem,
                 onGiftItem = vm::giftShopItem,
                 onSpinRoyale = vm::spinLuckRoyale,
+                onSaveRoyaleExclusions = vm::saveLuckRoyaleExclusions,
+                onResetRoyaleBanner = vm::resetLuckRoyaleBanner,
                 onBack = vm::backToLobby
             )
             AppScreen.MAIL -> com.example.ui.screens.MailCodesScreen(
@@ -555,6 +566,7 @@ private fun AuthenticatedGameHost(
             AppScreen.RANKING -> com.example.ui.screens.RankingScreen(
                 profile = profile,
                 leaderboard = leaderboard,
+                isGuest = isGuest,
                 onBack = vm::backToLobby
             )
             AppScreen.SOCIAL_CLANS -> com.example.ui.screens.ClansChatScreen(
@@ -601,8 +613,9 @@ private fun AuthenticatedGameHost(
             )
             AppScreen.ADMIN_PANEL -> OwnerAdminPanelScreen(
                 actorProfile = profile,
-                canAccessAdminPanel = vm.hasAdminPanelAccess(profile),
-                canAccessOwnerPanel = vm.hasOwnerPanelAccess(profile),
+                canAccessAdminPanel = canAccessAdminPanel,
+                canAccessOwnerPanel = canAccessOwnerPanel,
+                isProfileLoading = isProfileLoading,
                 adminState = adminState,
                 auditLogs = auditLogs,
                 heroBalances = heroBalances,
@@ -647,6 +660,9 @@ private fun AuthenticatedGameHost(
                     ResultsScreen(
                         result = res,
                         profile = profile,
+                        saveState = matchRewardSaveState,
+                        isTournamentMatch = isTournamentMatch,
+                        onRetrySave = vm::retrySaveLastMatchRewards,
                         onBackToLobby = vm::backToLobby,
                         onPlayAgain = vm::replayLastMatch
                     )
