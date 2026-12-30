@@ -373,6 +373,8 @@ private fun AuthenticatedGameHost(
     val chatChannel by vm.chatChannel.collectAsStateWithLifecycle()
     val chatMessages by vm.chatMessages.collectAsStateWithLifecycle()
     val invites by vm.invites.collectAsStateWithLifecycle()
+    val pendingInvites by vm.pendingInvites.collectAsStateWithLifecycle()
+    val duoPartner by vm.duoPartner.collectAsStateWithLifecycle()
     val leaderboard by vm.leaderboard.collectAsStateWithLifecycle()
     val localGliderId by vm.localGliderId.collectAsStateWithLifecycle()
     val localBackpackId by vm.localBackpackId.collectAsStateWithLifecycle()
@@ -452,7 +454,15 @@ private fun AuthenticatedGameHost(
                 },
                 onSpinRoyale = vm::spinLuckRoyale,
                 onSaveRoyaleExclusions = vm::saveLuckRoyaleExclusions,
-                onResetRoyaleBanner = vm::resetLuckRoyaleBanner
+                onResetRoyaleBanner = vm::resetLuckRoyaleBanner,
+                friends = friends,
+                pendingInvites = pendingInvites,
+                duoPartner = duoPartner,
+                onInviteFriendToDuo = vm::inviteFriendToDuo,
+                onAcceptFriend = vm::acceptFriend,
+                onAcceptInvite = vm::acceptMatchInvite,
+                onDeclineInvite = vm::declineMatchInvite,
+                onLeaveDuo = vm::leaveDuoTeam
             )
             AppScreen.CHARACTERS -> CharacterSelectScreen(
                 equippedCharacterId = localCharacter,
@@ -554,7 +564,12 @@ private fun AuthenticatedGameHost(
                 onAddFriend = vm::sendFriendRequest,
                 onAcceptFriend = vm::acceptFriend,
                 onRemoveFriend = vm::removeFriend,
-                onBack = vm::backToLobby
+                onBack = vm::backToLobby,
+                pendingInvites = pendingInvites,
+                duoPartner = duoPartner,
+                onInviteFriendToDuo = vm::inviteFriendToDuo,
+                onAcceptInvite = vm::acceptMatchInvite,
+                onDeclineInvite = vm::declineMatchInvite
             )
             AppScreen.BATTLE_PASS -> com.example.ui.screens.BattlePassScreen(
                 profile = profile,
@@ -575,14 +590,16 @@ private fun AuthenticatedGameHost(
                 chatChannel = chatChannel,
                 chatMessages = chatMessages,
                 friends = friends,
-                invites = invites,
+                invites = pendingInvites,
                 onSwitchChannel = vm::switchChatChannel,
                 onSendChat = vm::sendChat,
                 onCreateClan = vm::createClan,
                 onJoinClan = vm::joinClan,
                 onLeaveClan = vm::leaveClan,
                 onSendInvite = vm::sendMatchInvite,
-                onBack = vm::backToLobby
+                onBack = vm::backToLobby,
+                onAcceptInvite = vm::acceptMatchInvite,
+                onDeclineInvite = vm::declineMatchInvite
             )
             AppScreen.PRIVATE_ROOM -> com.example.ui.screens.PrivateRoomScreen(
                 config = customRoomConfig,

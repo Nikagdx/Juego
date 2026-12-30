@@ -209,6 +209,13 @@ data class MatchInvite(
 )
 
 @Keep
+data class DuoPartner(
+    val uid: String = "",
+    val displayName: String = "",
+    val ready: Boolean = true
+)
+
+@Keep
 @IgnoreExtraProperties
 data class ShopItem(
     @DocumentId val id: String = "",

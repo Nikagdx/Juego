@@ -144,6 +144,7 @@ object GlbModelCache {
     }
 
     private val inFlight = ConcurrentHashMap<String, CompletableDeferred<Result<String>>>()
+    private val validatedUriCache = ConcurrentHashMap<String, String>()
     @Volatile private var versionChecked = false
     private val versionLock = Any()
 
@@ -155,6 +156,7 @@ object GlbModelCache {
             val prefs = appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             val stored = prefs.getInt(KEY_CACHE_VERSION, 0)
             if (stored != CACHE_VERSION) {
+                validatedUriCache.clear()
                 val dir = File(appCtx.filesDir, MODELS_DIR)
                 if (dir.exists()) {
                     dir.listFiles()?.forEach { f ->
@@ -169,8 +171,20 @@ object GlbModelCache {
 
     fun getCachedUriIfValid(context: Context, model: GlbHeroModel): String? {
         ensureCacheVersion(context)
+        validatedUriCache[model.id]?.let { uri ->
+            val path = uri.removePrefix("file://")
+            val cachedFile = File(path)
+            if (cachedFile.exists() && cachedFile.length() >= 1024L) {
+                return uri
+            }
+            validatedUriCache.remove(model.id)
+        }
         val file = modelFile(context, model)
-        return if (isValidGlbFile(file)) "file://${file.absolutePath}" else null
+        return if (isValidGlbFile(file)) {
+            val uri = "file://${file.absolutePath}"
+            validatedUriCache[model.id] = uri
+            uri
+        } else null
     }
 
     suspend fun getOrDownloadModelUri(context: Context, model: GlbHeroModel): Result<String> {
@@ -248,7 +262,9 @@ object GlbModelCache {
                 temp.copyTo(target, overwrite = true)
                 temp.delete()
             }
-            Result.success("file://${target.absolutePath}")
+            val uri = "file://${target.absolutePath}"
+            validatedUriCache[model.id] = uri
+            Result.success(uri)
         } catch (e: Exception) {
             temp.delete()
             Result.failure(e)

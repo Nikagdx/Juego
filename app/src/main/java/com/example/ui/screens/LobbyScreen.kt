@@ -109,16 +109,22 @@ import com.example.data.model.BotDifficulty
 import com.example.data.model.BrTeamSize
 import com.example.data.model.CharacterId
 import com.example.data.model.ChatMessage
+import com.example.data.model.DuoPartner
 import com.example.data.model.EvolutionCatalog
+import com.example.data.model.FriendEntry
 import com.example.data.model.GameCatalog
 import com.example.data.model.GameEvent
 import com.example.data.model.GameMode
 import com.example.data.model.GraphicsQuality
 import com.example.data.model.MapId
+import com.example.data.model.MatchInvite
 import com.example.data.model.UserProfile
 import com.example.game.Cyber3DLobbyView
 import com.example.game.Cyber3DPreviewController
 import com.example.game.rememberCyber3DPreviewController
+import com.example.ui.components.DuoSquadCard
+import com.example.ui.components.IncomingDuoInviteBanner
+import com.example.ui.components.LobbyFriendsDrawer
 import com.example.ui.theme.AccentPurple9333
 import com.example.ui.theme.AccentPurpleA855
 import com.example.ui.theme.CtaYellowClean
@@ -182,6 +188,14 @@ fun LobbyScreen(
     onSpinRoyale: ((bannerId: String, count: Int, excludedIds: List<String>, onDone: (RoyaleSpinResult?) -> Unit) -> Unit)? = null,
     onSaveRoyaleExclusions: ((bannerId: String, excludedIds: List<String>, onDone: (String?) -> Unit) -> Unit)? = null,
     onResetRoyaleBanner: ((bannerId: String, onDone: (String?) -> Unit) -> Unit)? = null,
+    friends: List<FriendEntry> = emptyList(),
+    pendingInvites: List<MatchInvite> = emptyList(),
+    duoPartner: DuoPartner? = null,
+    onInviteFriendToDuo: (FriendEntry, (String) -> Unit) -> Unit = { _, _ -> },
+    onAcceptFriend: (String) -> Unit = {},
+    onAcceptInvite: (MatchInvite, (String) -> Unit) -> Unit = { _, _ -> },
+    onDeclineInvite: (MatchInvite, (String) -> Unit) -> Unit = { _, _ -> },
+    onLeaveDuo: () -> Unit = {},
     previewController: Cyber3DPreviewController = rememberCyber3DPreviewController()
 ) {
     LaunchedEffect(selectedCharacterId) {
@@ -220,6 +234,8 @@ fun LobbyScreen(
     var quickChatInput by remember { mutableStateOf("") }
     var showBattlePassModal by remember { mutableStateOf(false) }
     var showLuckRoyaleModal by remember { mutableStateOf(false) }
+    var showFriendsDrawer by remember { mutableStateOf(false) }
+    var duoFeedback by remember { mutableStateOf<String?>(null) }
     var passModalFeedback by remember { mutableStateOf<String?>(null) }
     val safePass = remember(profile) { resolveBattlePassState(profile) }
 
@@ -231,12 +247,7 @@ fun LobbyScreen(
         }.getOrNull()
     }
 
-    val mapDrawable = when (selectedMap) {
-        MapId.NEON_FOREST -> R.drawable.img_map_forest_v4_1798164195637
-        MapId.DESERT -> R.drawable.img_map_desert_v4_1798164195125
-        MapId.NEON_CITY -> R.drawable.img_login_moon_city_1798520452283
-        else -> R.drawable.img_map_arena_preview_1798149495769
-    }
+    val mapDrawable = remember(selectedMap) { R.drawable.img_map_forest_v4_1798164195637 }
     val latestChat = chatMessages.lastOrNull()
     val numberFmt = remember { NumberFormat.getIntegerInstance(Locale.US) }
 
@@ -459,8 +470,20 @@ fun LobbyScreen(
                             .border(1.dp, MatteBorderSubtle, RoundedCornerShape(6.dp)),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        IconButton(onClick = { onNavigate(AppScreen.FRIENDS) }, modifier = Modifier.testTag("lobby_friends_btn")) {
-                            Icon(Icons.Default.Groups, contentDescription = "Amigos", tint = TextPrimary, modifier = Modifier.size(18.dp))
+                        Box {
+                            IconButton(onClick = { showFriendsDrawer = true }, modifier = Modifier.testTag("lobby_friends_btn")) {
+                                Icon(Icons.Default.Groups, contentDescription = "Amigos", tint = TextPrimary, modifier = Modifier.size(18.dp))
+                            }
+                            if (pendingInvites.isNotEmpty() || friends.any { it.status == "PENDING" }) {
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.TopEnd)
+                                        .padding(top = 9.dp, end = 9.dp)
+                                        .size(8.dp)
+                                        .clip(CircleShape)
+                                        .background(WarmGold)
+                                )
+                            }
                         }
                         Box {
                             IconButton(onClick = { onNavigate(AppScreen.MAIL) }, modifier = Modifier.testTag("lobby_mail_btn")) {
@@ -705,13 +728,21 @@ fun LobbyScreen(
                 }
             }
 
-            // === ABAJO DERECHA: Caja compacta Modo/Mapa estilo Free Fire + botón amarillo JUGAR ===
+            // === ABAJO DERECHA: Tarjeta Equipo Dúo + Caja compacta Modo/Mapa estilo Free Fire + botón amarillo JUGAR ===
             Column(
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
                     .width(204.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
+                DuoSquadCard(
+                    myName = profile?.displayName ?: "TÚ",
+                    partner = duoPartner,
+                    pendingInviteCount = pendingInvites.size,
+                    onOpenFriendsDrawer = { showFriendsDrawer = true },
+                    onLeaveDuo = onLeaveDuo
+                )
+
                 // Caja rectangular compacta de Modo + miniatura de Mapa + flechas
                 Row(
                     modifier = Modifier
@@ -898,6 +929,66 @@ fun LobbyScreen(
                 onResetBanner = onResetRoyaleBanner,
                 onDismiss = { showLuckRoyaleModal = false }
             )
+        }
+
+        // Live incoming Duo invite banner
+        val firstInvite = pendingInvites.firstOrNull()
+        if (firstInvite != null && !showFriendsDrawer) {
+            IncomingDuoInviteBanner(
+                invite = firstInvite,
+                onAccept = {
+                    onAcceptInvite(firstInvite) { msg -> duoFeedback = msg }
+                },
+                onDecline = {
+                    onDeclineInvite(firstInvite) { msg -> duoFeedback = msg }
+                },
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .windowInsetsPadding(WindowInsets.safeDrawing)
+                    .padding(top = 8.dp)
+            )
+        }
+
+        // Quick Friends & Duo Invite Drawer right inside the Lobby
+        if (showFriendsDrawer) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(VoidBlack.copy(alpha = 0.45f))
+                    .clickable { showFriendsDrawer = false }
+            ) {
+                LobbyFriendsDrawer(
+                    friends = friends,
+                    invites = pendingInvites,
+                    partner = duoPartner,
+                    isGuest = isGuest,
+                    feedback = duoFeedback,
+                    onInviteDuo = { fr ->
+                        onInviteFriendToDuo(fr) { msg -> duoFeedback = msg }
+                    },
+                    onAcceptFriend = onAcceptFriend,
+                    onAcceptInvite = { inv ->
+                        onAcceptInvite(inv) { msg -> duoFeedback = msg }
+                    },
+                    onDeclineInvite = { inv ->
+                        onDeclineInvite(inv) { msg -> duoFeedback = msg }
+                    },
+                    onLeaveDuo = onLeaveDuo,
+                    onOpenFullFriends = {
+                        showFriendsDrawer = false
+                        onNavigate(AppScreen.FRIENDS)
+                    },
+                    onLinkGoogle = {
+                        showFriendsDrawer = false
+                        onLinkGoogle()
+                    },
+                    onDismiss = { showFriendsDrawer = false },
+                    modifier = Modifier
+                        .align(Alignment.CenterEnd)
+                        .windowInsetsPadding(WindowInsets.safeDrawing)
+                        .clickable(enabled = false) {}
+                )
+            }
         }
     }
 }

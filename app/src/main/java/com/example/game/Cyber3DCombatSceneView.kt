@@ -25,6 +25,8 @@ import com.example.data.model.GameCatalog
 import com.example.data.model.GraphicsQuality
 import com.example.data.model.MapId
 import com.example.data.model.SkinDef
+import com.example.data.model.WeaponCategory
+import com.example.data.model.WeaponDef
 import com.example.ui.theme.VoidBlack
 import com.google.android.filament.IndirectLight
 import com.google.android.filament.MaterialInstance
@@ -52,6 +54,7 @@ import io.github.sceneview.rememberModelLoader
 import io.github.sceneview.rememberRenderInvalidator
 import io.github.sceneview.rememberView
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.sin
@@ -122,22 +125,36 @@ private enum class GlbAnim(val clipName: String, val loop: Boolean, val holdLast
 }
 
 private const val SLIDE_ANIM_DURATION_SEC = 0.8f
+private const val SHOOT_HOLD_MIN_SEC = 0.22f
+private const val RUN_ENTER_SPEED_SQ = 26f
+private const val RUN_EXIT_SPEED_SQ = 16f
 
-private fun resolveFighterAnim(entity: FighterEntity, wasSliding: Boolean = false): GlbAnim {
+private fun resolveFighterAnim(
+    entity: FighterEntity,
+    state: ActorAnimState
+): GlbAnim {
     if (!entity.alive) return GlbAnim.DEATH
     if (entity.slideTimer > 0f) return GlbAnim.SLIDE
     if (entity.healAnimTimer > 0f) return GlbAnim.HEAL
     if (entity.reloadingSec > 0f) return GlbAnim.RELOAD
     if (!entity.grounded) return GlbAnim.JUMP
+
     val speedSq = entity.vel.x * entity.vel.x + entity.vel.z * entity.vel.z
-    val isMoving = speedSq > 0.25f || entity.isMovingDummy
-    val isShooting = entity.shootAnimTimer > 0f || entity.muzzleFlash > 0f
-    if (isShooting) {
+    val wasMoving = state.current == GlbAnim.WALK || state.current == GlbAnim.RUN || state.current == GlbAnim.RUN_SHOOT
+    val moveThreshold = if (wasMoving) 0.14f else 0.30f
+    val isMoving = speedSq > moveThreshold || entity.isMovingDummy
+
+    val isShooting = entity.shootAnimTimer > 0f || entity.muzzleFlash > 0.08f
+    val keepShootHold = (state.current == GlbAnim.SHOOT || state.current == GlbAnim.RUN_SHOOT) &&
+        state.stateElapsedSec < SHOOT_HOLD_MIN_SEC
+    if (isShooting || keepShootHold) {
         return if (isMoving) GlbAnim.RUN_SHOOT else GlbAnim.SHOOT
     }
     if (entity.crouching || entity.downed) return GlbAnim.CROUCH
     if (isMoving) {
-        return if (wasSliding || entity.sprinting || speedSq > 22f) GlbAnim.RUN else GlbAnim.WALK
+        val wasRunning = state.current == GlbAnim.RUN || state.current == GlbAnim.SLIDE
+        val runThreshold = if (wasRunning) RUN_EXIT_SPEED_SQ else RUN_ENTER_SPEED_SQ
+        return if (entity.sprinting || speedSq > runThreshold) GlbAnim.RUN else GlbAnim.WALK
     }
     return GlbAnim.IDLE
 }
@@ -145,53 +162,105 @@ private fun resolveFighterAnim(entity: FighterEntity, wasSliding: Boolean = fals
 private class ActorAnimState(
     var current: GlbAnim? = null,
     var elapsedSec: Float = 0f,
+    var stateElapsedSec: Float = 0f,
     var clipIndex: Int = -1,
     var clipDurationSec: Float = 0f,
     var frozenAtEnd: Boolean = false,
-    var pausedByCulling: Boolean = false
+    var pausedByCulling: Boolean = false,
+    var lastSpeedScale: Float = 1f,
+    var wasGrounded: Boolean = true,
+    var landSquash: Float = 0f,
+    var leanPitchDeg: Float = 0f,
+    var leanRollDeg: Float = 0f,
+    var muzzleSeed: Float = 0f
 )
+
+private fun computeAnimPlaySpeed(
+    desired: GlbAnim,
+    clipDurationSec: Float,
+    entity: FighterEntity
+): Float {
+    val speed = sqrt((entity.vel.x * entity.vel.x + entity.vel.z * entity.vel.z).coerceAtLeast(0f))
+    return when (desired) {
+        GlbAnim.SLIDE -> if (clipDurationSec > 0f) (clipDurationSec / SLIDE_ANIM_DURATION_SEC).coerceIn(0.35f, 2.8f) else 1f
+        GlbAnim.RELOAD -> {
+            val target = entity.weapon.reloadSec.coerceAtLeast(0.6f)
+            if (clipDurationSec > 0f) (clipDurationSec / target).coerceIn(0.45f, 2.4f) else 1f
+        }
+        GlbAnim.WALK -> (speed / 4.2f).coerceIn(0.72f, 1.35f)
+        GlbAnim.RUN -> (speed / 7.2f).coerceIn(0.78f, 1.45f)
+        GlbAnim.RUN_SHOOT -> (speed / 6.2f).coerceIn(0.82f, 1.30f)
+        GlbAnim.DEATH -> 1f
+        else -> 1f
+    }
+}
 
 private fun updateModelAnimation(
     node: RawModelNode?,
     state: ActorAnimState,
     desired: GlbAnim,
-    dt: Float
+    dt: Float,
+    targetSpeed: Float = 1f
 ) {
     if (node == null) return
     try {
         if (state.current != desired) {
             state.current = desired
             state.elapsedSec = 0f
+            state.stateElapsedSec = 0f
             state.frozenAtEnd = false
             state.clipIndex = -1
             state.clipDurationSec = 0f
+            state.lastSpeedScale = targetSpeed
 
             val count = node.animationCount
+            // Exact case-insensitive match first, then substring fallback (prevents "run" matching "run_shoot")
             for (i in 0 until count) {
-                if (node.animator.getAnimationName(i) == desired.clipName) {
+                val clipName = node.animator.getAnimationName(i) ?: ""
+                if (clipName.equals(desired.clipName, ignoreCase = true)) {
                     state.clipIndex = i
                     state.clipDurationSec = node.animator.getAnimationDuration(i)
                     break
                 }
             }
-            val playSpeed = if (desired == GlbAnim.SLIDE && state.clipDurationSec > 0f) {
-                (state.clipDurationSec / SLIDE_ANIM_DURATION_SEC).coerceIn(0.25f, 3f)
-            } else {
-                1f
+            if (state.clipIndex < 0) {
+                for (i in 0 until count) {
+                    val clipName = node.animator.getAnimationName(i) ?: ""
+                    if (clipName.contains(desired.clipName, ignoreCase = true)) {
+                        state.clipIndex = i
+                        state.clipDurationSec = node.animator.getAnimationDuration(i)
+                        break
+                    }
+                }
             }
             node.playingAnimations.clear()
             if (state.clipIndex >= 0) {
-                node.playAnimation(state.clipIndex, speed = playSpeed, loop = desired.loop)
+                node.playAnimation(state.clipIndex, speed = targetSpeed, loop = desired.loop)
+            } else if (count > 0) {
+                state.clipIndex = 0
+                state.clipDurationSec = node.animator.getAnimationDuration(0)
+                node.playAnimation(0, speed = targetSpeed, loop = desired.loop)
             } else {
-                node.playAnimation(desired.clipName, speed = playSpeed, loop = desired.loop)
+                node.playAnimation(desired.clipName, speed = targetSpeed, loop = desired.loop)
             }
-        } else if (desired.holdLastFrame && !state.frozenAtEnd && state.clipIndex >= 0 && state.clipDurationSec > 0f) {
-            state.elapsedSec += dt
-            if (state.elapsedSec >= state.clipDurationSec) {
-                state.frozenAtEnd = true
-                node.playingAnimations.clear()
-                node.animator.applyAnimation(state.clipIndex, state.clipDurationSec)
-                node.animator.updateBoneMatrices()
+        } else {
+            state.stateElapsedSec += dt
+            if (desired.holdLastFrame && !state.frozenAtEnd && state.clipIndex >= 0 && state.clipDurationSec > 0f) {
+                state.elapsedSec += dt
+                if (state.elapsedSec >= state.clipDurationSec) {
+                    state.frozenAtEnd = true
+                    node.playingAnimations.clear()
+                    node.animator.applyAnimation(state.clipIndex, state.clipDurationSec)
+                    node.animator.updateBoneMatrices()
+                }
+            } else if (
+                desired == GlbAnim.WALK || desired == GlbAnim.RUN || desired == GlbAnim.RUN_SHOOT
+            ) {
+                val blended = state.lastSpeedScale + (targetSpeed - state.lastSpeedScale) * (dt * 8f).coerceIn(0f, 1f)
+                if (abs(blended - state.lastSpeedScale) > 0.08f && state.clipIndex >= 0) {
+                    state.lastSpeedScale = blended
+                    node.playingAnimations[state.clipIndex]?.speed = blended
+                }
             }
         }
     } catch (_: Exception) {
@@ -199,15 +268,170 @@ private fun updateModelAnimation(
     }
 }
 
+private class WeaponRigNodes {
+    var root: RawNode? = null
+    var body: RawCubeNode? = null
+    var barrel: RawCubeNode? = null
+    var mag: RawCubeNode? = null
+    var accent: RawCubeNode? = null
+    var muzzleCore: RawSphereNode? = null
+    var muzzleCrossH: RawCubeNode? = null
+    var muzzleCrossV: RawCubeNode? = null
+    var lastWeaponId: String = ""
+    var lastAccentColor: Long = -1L
+}
+
+private data class WeaponShape(
+    val bodySx: Float,
+    val bodySy: Float,
+    val bodySz: Float,
+    val barrelSy: Float,
+    val barrelSz: Float,
+    val magScale: Float
+)
+
+private fun syncWeaponRig(
+    rig: WeaponRigNodes,
+    entity: FighterEntity,
+    materials: CombatMaterialBank,
+    totalTime: Float,
+    visible: Boolean
+) {
+    val root = rig.root ?: return
+    val show = visible && entity.alive
+    root.isVisible = show
+    if (!show) return
+
+    val weapon: WeaponDef = entity.weapon
+    if (rig.lastWeaponId != weapon.id || rig.lastAccentColor != weapon.accentColor) {
+        rig.lastWeaponId = weapon.id
+        rig.lastAccentColor = weapon.accentColor
+        val accentMat = materials.unlit(weapon.accentColor)
+        rig.accent?.materialInstance = accentMat
+
+        val shape = when (weapon.category) {
+            WeaponCategory.PISTOL -> WeaponShape(0.07f, 0.09f, 0.24f, 0.045f, 0.16f, 0.6f)
+            WeaponCategory.SMG -> WeaponShape(0.08f, 0.11f, 0.34f, 0.05f, 0.22f, 1.0f)
+            WeaponCategory.ASSAULT_RIFLE -> WeaponShape(0.085f, 0.115f, 0.44f, 0.05f, 0.36f, 1.0f)
+            WeaponCategory.SHOTGUN -> WeaponShape(0.095f, 0.12f, 0.46f, 0.068f, 0.38f, 0.0f)
+            WeaponCategory.SNIPER -> WeaponShape(0.085f, 0.12f, 0.56f, 0.05f, 0.58f, 1.0f)
+            WeaponCategory.SPECIAL -> WeaponShape(0.10f, 0.13f, 0.46f, 0.065f, 0.34f, 1.0f)
+            WeaponCategory.MELEE -> WeaponShape(0.045f, 0.06f, 0.22f, 0.025f, 0.88f, 0.0f)
+            WeaponCategory.GRENADE -> WeaponShape(0.11f, 0.13f, 0.11f, 0.0f, 0.0f, 0.0f)
+        }
+        val bodySx = shape.bodySx
+        val bodySy = shape.bodySy
+        val bodySz = shape.bodySz
+        val barrelSy = shape.barrelSy
+        val barrelSz = shape.barrelSz
+        val magVisible = shape.magScale
+        rig.body?.scale = Scale(bodySx, bodySy, bodySz)
+        rig.barrel?.let { b ->
+            b.isVisible = barrelSz > 0.01f
+            b.scale = Scale(if (weapon.category == WeaponCategory.MELEE) 0.02f else barrelSy, barrelSy.coerceAtLeast(0.04f), barrelSz.coerceAtLeast(0.01f))
+            b.position = Position(0f, if (weapon.category == WeaponCategory.MELEE) 0.03f else 0.02f, -(bodySz * 0.5f + barrelSz * 0.45f))
+        }
+        rig.mag?.let { m ->
+            m.isVisible = magVisible > 0.1f
+            m.position = Position(0f, -0.09f, 0.02f)
+            m.scale = Scale(0.05f, 0.14f * magVisible.coerceAtLeast(0.5f), 0.07f)
+        }
+        rig.accent?.let { a ->
+            a.position = Position(0f, bodySy * 0.52f, -bodySz * 0.10f)
+            a.scale = Scale(bodySx * 0.65f, 0.022f, (bodySz + barrelSz * 0.3f) * 0.82f)
+        }
+        val tipZ = -(bodySz * 0.5f + barrelSz * 0.92f)
+        rig.muzzleCore?.position = Position(0f, 0.02f, tipZ)
+        rig.muzzleCrossH?.position = Position(0f, 0.02f, tipZ)
+        rig.muzzleCrossV?.position = Position(0f, 0.02f, tipZ)
+    }
+
+    val speed = sqrt((entity.vel.x * entity.vel.x + entity.vel.z * entity.vel.z).coerceAtLeast(0f))
+    val moving = speed > 0.5f
+    val swayX = if (moving) sin(totalTime * (if (entity.sprinting) 11f else 7f)) * 0.018f else sin(totalTime * 1.8f) * 0.005f
+    val swayY = if (moving) abs(cos(totalTime * (if (entity.sprinting) 11f else 7f))) * 0.018f else cos(totalTime * 1.8f) * 0.006f
+
+    val recoil = entity.recoilKick.coerceIn(0f, 1f)
+    val baseX = when {
+        entity.aiming -> 0.22f
+        entity.crouching || entity.downed -> 0.28f
+        else -> 0.30f
+    }
+    val baseY = when {
+        entity.slideTimer > 0f -> 0.72f
+        entity.crouching || entity.downed -> 0.84f
+        entity.aiming -> 1.24f
+        entity.healAnimTimer > 0f -> 0.92f
+        else -> 1.12f
+    }
+    val baseZ = when {
+        entity.aiming -> -0.34f
+        entity.reloadingSec > 0f -> -0.22f
+        else -> -0.28f
+    }
+
+    var rotX = recoil * 18f
+    var rotY = -3f
+    var rotZ = 0f
+    var extraZ = recoil * 0.14f
+    var extraY = recoil * 0.03f
+
+    if (weapon.category == WeaponCategory.MELEE && entity.shootAnimTimer > 0f) {
+        val swingT = (1f - (entity.shootAnimTimer / 0.35f).coerceIn(0f, 1f))
+        rotY = -60f + swingT * 130f
+        rotX = -15f + swingT * 20f
+        rotZ = -35f
+        extraZ = -0.14f
+    } else if (entity.reloadingSec > 0f) {
+        val reloadBob = sin(totalTime * 14f) * 0.025f
+        rotX = -28f
+        rotZ = -32f
+        extraY -= 0.08f + reloadBob
+    } else if (entity.healAnimTimer > 0f) {
+        rotX = -42f
+        rotZ = 18f
+        extraY -= 0.12f
+    } else if (entity.sprinting && moving && !entity.aiming && entity.shootAnimTimer <= 0f) {
+        rotX = -16f
+        rotY = -28f
+        rotZ = 12f
+    } else if (!entity.grounded) {
+        rotX = -8f
+    }
+
+    root.position = Position(baseX + swayX, baseY + swayY + extraY, baseZ + extraZ)
+    root.rotation = Rotation(x = rotX, y = rotY, z = rotZ)
+
+    val flash = entity.muzzleFlash.coerceIn(0f, 1f)
+    val showFlash = flash > 0.06f && weapon.category != WeaponCategory.MELEE && weapon.category != WeaponCategory.GRENADE
+    rig.muzzleCore?.isVisible = showFlash
+    rig.muzzleCrossH?.isVisible = showFlash
+    rig.muzzleCrossV?.isVisible = showFlash
+    if (showFlash) {
+        val pulse = (0.65f + flash * 1.15f) * (0.85f + 0.3f * abs(sin(totalTime * 57f + entity.yaw)))
+        val roll = (totalTime * 720f + entity.yaw * 57f) % 180f
+        rig.muzzleCore?.scale = Scale(pulse * 1.1f)
+        rig.muzzleCrossH?.let { h ->
+            h.scale = Scale(0.32f * pulse, 0.055f * pulse, 0.055f * pulse)
+            h.rotation = Rotation(z = roll)
+        }
+        rig.muzzleCrossV?.let { v ->
+            v.scale = Scale(0.055f * pulse, 0.32f * pulse, 0.055f * pulse)
+            v.rotation = Rotation(z = roll)
+        }
+    }
+}
+
 private class CombatDynamicNodes {
     var playerWrap: RawNode? = null
     var playerModelNode: RawModelNode? = null
     val playerAnim = ActorAnimState()
-    var playerWing: RawNode? = null
-    var parachuteDeploySec: Float = 0f
+    var playerWing: RawCubeNode? = null
+    val playerWeapon = WeaponRigNodes()
     val botWraps = HashMap<String, RawNode>()
     val botModelNodes = HashMap<String, RawModelNode>()
     val botAnims = HashMap<String, ActorAnimState>()
+    val botWeapons = HashMap<String, WeaponRigNodes>()
     val botDownedRings = HashMap<String, RawTorusNode>()
     val holoWraps = arrayOfNulls<RawNode>(MAX_HOLO_SLOTS)
     val holoModelNodes = arrayOfNulls<RawModelNode>(MAX_HOLO_SLOTS)
@@ -223,7 +447,9 @@ private class CombatDynamicNodes {
     val glooBodies = arrayOfNulls<RawCubeNode>(MAX_GLOO_NODES)
     val glooTops = arrayOfNulls<RawCubeNode>(MAX_GLOO_NODES)
     val tracerNodes = arrayOfNulls<RawCubeNode>(MAX_TRACER_NODES)
+    val tracerLastColors = LongArray(MAX_TRACER_NODES) { -1L }
     val sparkNodes = arrayOfNulls<RawSphereNode>(MAX_SPARK_NODES)
+    val sparkLastColors = LongArray(MAX_SPARK_NODES) { -1L }
     val zoneRings = arrayOfNulls<RawTorusNode>(MAX_ZONE_NODES)
     val pinBeacons = arrayOfNulls<RawCubeNode>(MAX_PIN_NODES)
     val pinRings = arrayOfNulls<RawTorusNode>(MAX_PIN_NODES)
@@ -234,14 +460,23 @@ private class CombatMaterialBank(private val loader: MaterialLoader) {
     private val unlit = HashMap<Long, MaterialInstance>()
 
     fun lit(argb: Long, metallic: Float = 0.08f, roughness: Float = 0.55f): MaterialInstance {
-        val key = argb xor (metallic * 100f).toLong().shl(33) xor (roughness * 100f).toLong().shl(44)
+        val mByte = (metallic.coerceIn(0f, 1f) * 255f).toLong() and 0xFFL
+        val rByte = (roughness.coerceIn(0f, 1f) * 255f).toLong() and 0xFFL
+        val key = (argb and 0xFFFFFFFFL) or (mByte shl 32) or (rByte shl 40)
         return lit.getOrPut(key) {
             loader.createColorInstance(Color(argb), metallic = metallic, roughness = roughness)
         }
     }
 
     fun unlit(argb: Long): MaterialInstance =
-        unlit.getOrPut(argb) { loader.createUnlitColorInstance(Color(argb)) }
+        unlit.getOrPut(argb and 0xFFFFFFFFL) { loader.createUnlitColorInstance(Color(argb)) }
+
+    fun destroyAll() {
+        lit.values.forEach { inst -> runCatching { loader.destroyMaterialInstance(inst) } }
+        unlit.values.forEach { inst -> runCatching { loader.destroyMaterialInstance(inst) } }
+        lit.clear()
+        unlit.clear()
+    }
 }
 
 @Composable
@@ -329,7 +564,6 @@ internal fun Cyber3DCombatSceneView(
                 CombatInstancedScene(
                     engine = engine,
                     plan = plan,
-                    playerSkin = effectivePlayerSkin,
                     uris = uris,
                     quality = quality,
                     shadowsEnabled = shadowsEnabled,
@@ -348,7 +582,6 @@ internal fun Cyber3DCombatSceneView(
 private fun CombatInstancedScene(
     engine: CombatEngine,
     plan: CombatInstancePlan,
-    playerSkin: SkinDef,
     uris: Map<GlbHeroModel, String>,
     quality: GraphicsQuality,
     shadowsEnabled: Boolean,
@@ -365,31 +598,29 @@ private fun CombatInstancedScene(
     val materialLoader = rememberMaterialLoader(svEngine)
     val materials = remember(materialLoader) { CombatMaterialBank(materialLoader) }
 
-    val isNeoCity = engine.map.id == MapId.NEON_CITY
-    val neoCityGeo = remember(isNeoCity, engine.map.halfSize) {
-        if (isNeoCity) NeoCitySceneBuilder.build(engine.map.halfSize) else null
+    val bermudaGeo = remember(engine.map.halfSize) {
+        BermudaSceneBuilder.build(engine.map.halfSize)
     }
     val mainLightNode = rememberMainLightNode(svEngine) {
-        intensity = if (isNeoCity) 220_000f else 120_000f
+        intensity = 185_000f
         isShadowCaster = false
     }
-    val neoSkybox = remember(svEngine, isNeoCity) {
-        if (!isNeoCity) null
-        else runCatching { Skybox.Builder().color(0.11f, 0.14f, 0.30f, 1.0f).build(svEngine) }.getOrNull()
+    val bermudaSkybox = remember(svEngine) {
+        runCatching { Skybox.Builder().color(0.36f, 0.66f, 0.91f, 1.0f).build(svEngine) }.getOrNull()
     }
-    val neoIndirectLight = remember(svEngine, isNeoCity) {
-        if (!isNeoCity) null
-        else runCatching {
+    val bermudaIndirectLight = remember(svEngine) {
+        runCatching {
             IndirectLight.Builder()
-                .irradiance(1, floatArrayOf(0.88f, 0.94f, 1.12f))
-                .intensity(42_000f)
+                .irradiance(1, floatArrayOf(0.95f, 0.98f, 1.05f))
+                .intensity(48_000f)
                 .build(svEngine)
         }.getOrNull()
     }
-    DisposableEffect(svEngine, neoSkybox, neoIndirectLight) {
+    DisposableEffect(svEngine, bermudaSkybox, bermudaIndirectLight, materials) {
         onDispose {
-            runCatching { neoSkybox?.let { svEngine.destroySkybox(it) } }
-            runCatching { neoIndirectLight?.let { svEngine.destroyIndirectLight(it) } }
+            runCatching { bermudaSkybox?.let { svEngine.destroySkybox(it) } }
+            runCatching { bermudaIndirectLight?.let { svEngine.destroyIndirectLight(it) } }
+            materials.destroyAll()
         }
     }
     val isLowQuality = quality == GraphicsQuality.LOW || quality == GraphicsQuality.MEDIUM
@@ -432,15 +663,21 @@ private fun CombatInstancedScene(
             var hudAccum = 0f
             var fpsAccum = 0f
             var fpsFrames = 0
+            var lastProjFov = -1f
+            var lastProjAspect = -1f
+            var lastProjFar = -1.0
             val viewMat = FloatArray(16)
             val projMat = FloatArray(16)
             val vpMat = FloatArray(16)
             val inVec = FloatArray(4)
             val outVec = FloatArray(4)
+            val popupBuffer = ArrayList<ProjectedDamagePopup>(16)
         }
     }
 
     val renderQuality = RenderQuality.Performance
+    val farClip = if (isLowQuality) 280.0 else 420.0
+    val hudIntervalSec = if (isLowQuality) 0.050f else 0.033f
 
     val readyInstances = instancesMap
     Box(
@@ -479,10 +716,24 @@ private fun CombatInstancedScene(
 
                     val cam = engine.cameraPos
                     val tgt = engine.cameraTarget
+                    val aspect = (viewportW.toFloat() / viewportH.coerceAtLeast(1).toFloat()).coerceIn(0.5f, 3f)
+                    val fov = engine.cameraFov.coerceIn(32f, 82f)
                     cameraNode.position = Position(cam.x, cam.y, cam.z)
                     cameraNode.lookAt(Position(tgt.x, tgt.y, tgt.z))
+                    if (
+                        abs(fov - frameState.lastProjFov) > 0.05f ||
+                        abs(aspect - frameState.lastProjAspect) > 0.01f ||
+                        frameState.lastProjFar != farClip
+                    ) {
+                        frameState.lastProjFov = fov
+                        frameState.lastProjAspect = aspect
+                        frameState.lastProjFar = farClip
+                        runCatching {
+                            cameraNode.setProjection(fov.toDouble(), aspect.toDouble(), 0.25, farClip, com.google.android.filament.Camera.Fov.VERTICAL)
+                        }
+                    }
 
-                    syncDynamicCombatNodes(engine, nodes, frameState.totalTime, dt, isLowQuality)
+                    syncDynamicCombatNodes(engine, nodes, materials, frameState.totalTime, dt, isLowQuality)
 
                     frameState.fpsAccum += dt
                     frameState.fpsFrames++
@@ -494,107 +745,80 @@ private fun CombatInstancedScene(
                     }
 
                     frameState.hudAccum += dt
-                    if (frameState.hudAccum >= 0.033f) {
+                    if (frameState.hudAccum >= hudIntervalSec) {
                         frameState.hudAccum = 0f
-                        val aspect = (viewportW.toFloat() / viewportH.coerceAtLeast(1).toFloat()).coerceIn(0.5f, 3f)
-                        Matrix.perspectiveM(frameState.projMat, 0, COMBAT_FOV_DEG, aspect, 0.25f, 220f)
-                        Matrix.setLookAtM(frameState.viewMat, 0, cam.x, cam.y, cam.z, tgt.x, tgt.y, tgt.z, 0f, 1f, 0f)
-                        Matrix.multiplyMM(frameState.vpMat, 0, frameState.projMat, 0, frameState.viewMat, 0)
-
-                        val projected = engine.activeDamagePopups.mapNotNull { pop ->
-                            val v = frameState.inVec
-                            val o = frameState.outVec
-                            v[0] = pop.worldPos.x
-                            v[1] = pop.worldPos.y
-                            v[2] = pop.worldPos.z
-                            v[3] = 1f
-                            Matrix.multiplyMV(o, 0, frameState.vpMat, 0, v, 0)
-                            if (o[3] <= 0.1f) return@mapNotNull null
-                            val ndcX = o[0] / o[3]
-                            val ndcY = o[1] / o[3]
-                            if (ndcX < -1.1f || ndcX > 1.1f || ndcY < -1.1f || ndcY > 1.1f) return@mapNotNull null
-                            ProjectedDamagePopup(
-                                id = pop.id,
-                                normX = (ndcX * 0.5f + 0.5f).coerceIn(0.02f, 0.98f),
-                                normY = (-ndcY * 0.5f + 0.5f).coerceIn(0.05f, 0.95f),
-                                amount = pop.amount,
-                                isCrit = pop.isCrit,
-                                alpha = (pop.life / pop.maxLife).coerceIn(0f, 1f)
-                            )
+                        val popups = engine.activeDamagePopups
+                        frameState.popupBuffer.clear()
+                        if (popups.isNotEmpty()) {
+                            Matrix.perspectiveM(frameState.projMat, 0, fov, aspect, 0.25f, farClip.toFloat())
+                            Matrix.setLookAtM(frameState.viewMat, 0, cam.x, cam.y, cam.z, tgt.x, tgt.y, tgt.z, 0f, 1f, 0f)
+                            Matrix.multiplyMM(frameState.vpMat, 0, frameState.projMat, 0, frameState.viewMat, 0)
+                            for (pop in popups) {
+                                val v = frameState.inVec
+                                val o = frameState.outVec
+                                v[0] = pop.worldPos.x
+                                v[1] = pop.worldPos.y
+                                v[2] = pop.worldPos.z
+                                v[3] = 1f
+                                Matrix.multiplyMV(o, 0, frameState.vpMat, 0, v, 0)
+                                if (o[3] <= 0.1f) continue
+                                val ndcX = o[0] / o[3]
+                                val ndcY = o[1] / o[3]
+                                if (ndcX < -1.1f || ndcX > 1.1f || ndcY < -1.1f || ndcY > 1.1f) continue
+                                frameState.popupBuffer.add(
+                                    ProjectedDamagePopup(
+                                        id = pop.id,
+                                        normX = (ndcX * 0.5f + 0.5f).coerceIn(0.02f, 0.98f),
+                                        normY = (-ndcY * 0.5f + 0.5f).coerceIn(0.05f, 0.95f),
+                                        amount = pop.amount,
+                                        isCrit = pop.isCrit,
+                                        alpha = (pop.life / pop.maxLife).coerceIn(0f, 1f)
+                                    )
+                                )
+                            }
                         }
-                        onHud(engine.snapshot(projected))
+                        onHud(engine.snapshot(if (frameState.popupBuffer.isEmpty()) emptyList() else frameState.popupBuffer.toList()))
                     }
                 }
             ) {
-                val map = engine.map
-                val hs = map.halfSize
                 val showTrim = !isLowQuality
 
-                if (neoCityGeo != null) {
-                    // Cyberpunk Neo City: streets, sidewalks, painted lines, lit buildings, neon signs,
-                    // cars, crates, barrels, walls, skybridges, skyline & night sky (reusing cached materials)
-                    for (b in neoCityGeo.boxes) {
-                        if (b.detailOnly && !showTrim) continue
-                        CubeNode(
-                            size = Size(b.sx, b.sy, b.sz),
-                            position = Position(b.x, b.y, b.z),
-                            materialInstance = if (b.unlit) {
-                                materials.unlit(b.color)
-                            } else {
-                                materials.lit(b.color, metallic = b.metallic, roughness = b.roughness)
-                            }
-                        )
-                    }
-                    for (c in neoCityGeo.cylinders) {
-                        CylinderNode(
-                            radius = c.radius,
-                            height = c.height,
-                            position = Position(c.x, c.y, c.z),
-                            rotation = if (c.rotZDeg != 0f) Rotation(z = c.rotZDeg) else Rotation(),
-                            materialInstance = if (c.unlit) {
-                                materials.unlit(c.color)
-                            } else {
-                                materials.lit(c.color, metallic = c.metallic, roughness = c.roughness)
-                            }
-                        )
-                    }
-                    for (s in neoCityGeo.spheres) {
-                        SphereNode(
-                            radius = s.radius,
-                            position = Position(s.x, s.y, s.z),
-                            materialInstance = materials.unlit(s.color)
-                        )
-                    }
-                } else {
-                    // Bermuda uses a blue ocean slab beneath a raised tropical island.
-                    if (map.id == MapId.BERMUDA) {
-                        CubeNode(
-                            size = Size(hs * 2f + 70f, 1.1f, hs * 2f + 70f),
-                            position = Position(0f, -1.0f, 0f),
-                            materialInstance = materials.lit(0xFF176B91, metallic = 0.18f, roughness = 0.32f)
-                        )
-                    }
+                // Unified sunlit tropical Isla Bermuda 3D map for ALL modes and map selections
+                for (b in bermudaGeo.boxes) {
+                    if (b.detailOnly && !showTrim) continue
                     CubeNode(
-                        size = Size(hs * 2f + if (map.id == MapId.BERMUDA) 0f else 12f, 0.5f, hs * 2f + if (map.id == MapId.BERMUDA) 0f else 12f),
-                        position = Position(0f, -0.25f, 0f),
-                        materialInstance = materials.lit(map.floorColor, metallic = 0.08f, roughness = if (map.id == MapId.BERMUDA) 0.88f else 0.72f)
-                    )
-
-                    // Map blocks & neon trim
-                    for (block in map.blocks) {
-                        CubeNode(
-                            size = Size(block.hx * 2f, block.hy * 2f, block.hz * 2f),
-                            position = Position(block.cx, block.cy, block.cz),
-                            materialInstance = materials.lit(block.color, metallic = 0.16f, roughness = 0.52f)
-                        )
-                        if (showTrim && block.hasNeonTrim) {
-                            CubeNode(
-                                size = Size(block.hx * 2f + 0.06f, 0.12f, block.hz * 2f + 0.06f),
-                                position = Position(block.cx, block.maxY - 0.14f, block.cz),
-                                materialInstance = materials.unlit(block.trimColor)
-                            )
+                        size = Size(b.sx, b.sy, b.sz),
+                        position = Position(b.x, b.y, b.z),
+                        materialInstance = if (b.unlit) {
+                            materials.unlit(b.color)
+                        } else {
+                            materials.lit(b.color, metallic = b.metallic, roughness = b.roughness)
                         }
-                    }
+                    )
+                }
+                for (c in bermudaGeo.cylinders) {
+                    CylinderNode(
+                        radius = c.radius,
+                        height = c.height,
+                        position = Position(c.x, c.y, c.z),
+                        rotation = if (c.rotZDeg != 0f) Rotation(z = c.rotZDeg) else Rotation(),
+                        materialInstance = if (c.unlit) {
+                            materials.unlit(c.color)
+                        } else {
+                            materials.lit(c.color, metallic = c.metallic, roughness = c.roughness)
+                        }
+                    )
+                }
+                for (s in bermudaGeo.spheres) {
+                    SphereNode(
+                        radius = s.radius,
+                        position = Position(s.x, s.y, s.z),
+                        materialInstance = if (s.unlit) {
+                            materials.unlit(s.color)
+                        } else {
+                            materials.lit(s.color, metallic = 0.0f, roughness = 0.90f)
+                        }
+                    )
                 }
 
                 // Ambient patrol airship
@@ -604,27 +828,13 @@ private fun CombatInstancedScene(
                     CubeNode(size = Size(2.0f, 0.4f, 2.2f), position = Position(0f, 0.5f, -1.8f), materialInstance = materials.unlit(0xFF00E5FF))
                 }
 
-                // BR transport plane: long fuselage, swept wings, tailplane, cockpit and engine pods.
+                // BR Dropship
                 Node(apply = { nodes.dropshipWrap = this; isVisible = false }) {
-                    // Rounded-by-overlap transport fuselage and nose.
-                    CubeNode(size = Size(2.75f, 1.65f, 11.8f), position = Position(0f, 0f, 0f), materialInstance = materials.lit(0xFF647482, 0.48f, 0.34f))
-                    CubeNode(size = Size(2.35f, 1.30f, 3.0f), position = Position(0f, 0.05f, -7.0f), materialInstance = materials.lit(0xFF718796, 0.42f, 0.32f))
-                    CubeNode(size = Size(1.7f, 0.85f, 2.4f), position = Position(0f, 0.65f, -8.15f), materialInstance = materials.unlit(0xFF9EDCF4))
-                    // Swept main wings and reinforced wing roots.
-                    CubeNode(size = Size(18.5f, 0.30f, 3.8f), position = Position(0f, -0.12f, 0.45f), rotation = Rotation(y = 5f), materialInstance = materials.lit(0xFF334452, 0.38f, 0.38f))
-                    CubeNode(size = Size(5.2f, 0.34f, 2.8f), position = Position(-5.2f, -0.05f, 1.0f), rotation = Rotation(y = 13f), materialInstance = materials.lit(0xFF526674, 0.36f, 0.4f))
-                    CubeNode(size = Size(5.2f, 0.34f, 2.8f), position = Position(5.2f, -0.05f, 1.0f), rotation = Rotation(y = -13f), materialInstance = materials.lit(0xFF526674, 0.36f, 0.4f))
-                    // Tailplane, vertical stabilizer and rear cargo ramp.
-                    CubeNode(size = Size(7.2f, 0.22f, 2.0f), position = Position(0f, 0.55f, 4.9f), materialInstance = materials.lit(0xFF475569, 0.34f, 0.38f))
-                    CubeNode(size = Size(0.62f, 2.55f, 3.0f), position = Position(0f, 1.35f, 5.1f), materialInstance = materials.lit(0xFF647482, 0.38f, 0.36f))
-                    CubeNode(size = Size(2.0f, 0.24f, 2.4f), position = Position(0f, -0.88f, 5.7f), materialInstance = materials.lit(0xFF263746, 0.28f, 0.48f))
-                    // Four engine pods with bright intake rings.
-                    for (x in listOf(-5.2f, -3.8f, 3.8f, 5.2f)) {
-                        CylinderNode(radius = 0.48f, height = 3.1f, position = Position(x, -0.42f, 0.05f), materialInstance = materials.lit(0xFF263746, 0.42f, 0.36f))
-                        SphereNode(radius = 0.22f, position = Position(x, -0.42f, -1.55f), materialInstance = materials.unlit(0xFFFFB454))
-                    }
-                    CubeNode(size = Size(0.16f, 0.16f, 1.6f), position = Position(-8.2f, -0.02f, 0.25f), materialInstance = materials.unlit(0xFFFF3B55))
-                    CubeNode(size = Size(0.16f, 0.16f, 1.6f), position = Position(8.2f, -0.02f, 0.25f), materialInstance = materials.unlit(0xFF00E5FF))
+                    CubeNode(size = Size(3.2f, 1.4f, 8.6f), materialInstance = materials.lit(0xFF1E293B, 0.25f, 0.45f))
+                    CubeNode(size = Size(11.5f, 0.25f, 2.2f), position = Position(0f, -0.2f, 0f), materialInstance = materials.lit(0xFF0F172A, 0.25f, 0.5f))
+                    CubeNode(size = Size(2.4f, 0.55f, 2.2f), position = Position(0f, 0.6f, -2.2f), materialInstance = materials.unlit(0xFF00E5FF))
+                    SphereNode(radius = 0.7f, position = Position(-1.3f, -0.2f, 4.4f), materialInstance = materials.unlit(0xFF9D4EDD))
+                    SphereNode(radius = 0.7f, position = Position(1.3f, -0.2f, 4.4f), materialInstance = materials.unlit(0xFF00E5FF))
                 }
 
                 // BR Safe zone ring
@@ -637,7 +847,7 @@ private fun CombatInstancedScene(
                     apply = { nodes.safeZoneRing = this; isVisible = engine.mode.isBattleRoyale }
                 )
 
-                // Player GLB instance (animations driven by fighter state)
+                // Player GLB instance (animations driven by fighter state + visible 3D weapon rig)
                 val playerInstance = readyInstances[plan.playerSlot.first]?.get(plan.playerSlot.second)
                 if (playerInstance != null) {
                     val glider = GameCatalog.glider(engine.selectedGliderId)
@@ -649,49 +859,60 @@ private fun CombatInstancedScene(
                             centerOrigin = Position(x = 0f, y = -1f, z = 0f),
                             apply = { nodes.playerModelNode = this }
                         )
-                        // Moonlit Butterfly skin: small ice-blue butterfly lights orbit the character as a cosmetic signature.
-                        if (playerSkin.id == "moonlit_butterfly") {
-                            Node {
-                                for (i in 0..3) {
-                                    val side = if (i % 2 == 0) -1f else 1f
-                                    val height = 0.85f + (i / 2) * 0.72f
-                                    CubeNode(
-                                        size = Size(0.22f, 0.10f, 0.06f),
-                                        position = Position(side * (0.58f + i * 0.08f), height, 0.22f),
-                                        rotation = Rotation(z = side * 24f),
-                                        materialInstance = materials.unlit(0xFF8DEBFF)
-                                    )
-                                    CubeNode(
-                                        size = Size(0.22f, 0.10f, 0.06f),
-                                        position = Position(side * (0.78f + i * 0.08f), height + 0.08f, 0.22f),
-                                        rotation = Rotation(z = -side * 24f),
-                                        materialInstance = materials.unlit(0xFFDDEEFF)
-                                    )
-                                }
-                            }
+                        // Visible 3D Weapon + Muzzle Flash Rig
+                        Node(apply = { nodes.playerWeapon.root = this }) {
+                            CubeNode(
+                                size = Size(1f, 1f, 1f),
+                                materialInstance = materials.lit(0xFF1F2937, 0.55f, 0.35f),
+                                apply = { nodes.playerWeapon.body = this }
+                            )
+                            CubeNode(
+                                size = Size(1f, 1f, 1f),
+                                materialInstance = materials.lit(0xFF0F172A, 0.72f, 0.28f),
+                                apply = { nodes.playerWeapon.barrel = this }
+                            )
+                            CubeNode(
+                                size = Size(1f, 1f, 1f),
+                                materialInstance = materials.lit(0xFF334155, 0.35f, 0.45f),
+                                apply = { nodes.playerWeapon.mag = this }
+                            )
+                            CubeNode(
+                                size = Size(1f, 1f, 1f),
+                                materialInstance = materials.unlit(engine.player.weapon.accentColor),
+                                apply = { nodes.playerWeapon.accent = this }
+                            )
+                            SphereNode(
+                                radius = 0.08f,
+                                stacks = 6,
+                                slices = 8,
+                                materialInstance = materials.unlit(0xFFFFF8D6),
+                                apply = { nodes.playerWeapon.muzzleCore = this; isVisible = false }
+                            )
+                            CubeNode(
+                                size = Size(1f, 1f, 1f),
+                                materialInstance = materials.unlit(0xFFFFD54F),
+                                apply = { nodes.playerWeapon.muzzleCrossH = this; isVisible = false }
+                            )
+                            CubeNode(
+                                size = Size(1f, 1f, 1f),
+                                materialInstance = materials.unlit(0xFFFFA726),
+                                apply = { nodes.playerWeapon.muzzleCrossV = this; isVisible = false }
+                            )
                         }
-                        // Segmented arched canopy and suspension lines make the glider read as a parachute.
-                        Node(apply = { nodes.playerWing = this; isVisible = false }) {
-                            // Six cloth panels form a visibly curved canopy instead of a flat bar.
-                            CubeNode(size = Size(0.92f, 0.22f, 1.55f), position = Position(-2.15f, 2.50f, 0f), rotation = Rotation(z = -17f), materialInstance = materials.lit(glider.primaryColor, 0.30f, 0.40f))
-                            CubeNode(size = Size(0.98f, 0.25f, 1.75f), position = Position(-1.30f, 2.82f, 0f), rotation = Rotation(z = -11f), materialInstance = materials.lit(glider.primaryColor, 0.30f, 0.40f))
-                            CubeNode(size = Size(1.02f, 0.27f, 1.85f), position = Position(-0.42f, 2.98f, 0f), rotation = Rotation(z = -4f), materialInstance = materials.lit(glider.primaryColor, 0.30f, 0.40f))
-                            CubeNode(size = Size(1.02f, 0.27f, 1.85f), position = Position(0.42f, 2.98f, 0f), rotation = Rotation(z = 4f), materialInstance = materials.lit(glider.primaryColor, 0.30f, 0.40f))
-                            CubeNode(size = Size(0.98f, 0.25f, 1.75f), position = Position(1.30f, 2.82f, 0f), rotation = Rotation(z = 11f), materialInstance = materials.lit(glider.primaryColor, 0.30f, 0.40f))
-                            CubeNode(size = Size(0.92f, 0.22f, 1.55f), position = Position(2.15f, 2.50f, 0f), rotation = Rotation(z = 17f), materialInstance = materials.lit(glider.primaryColor, 0.30f, 0.40f))
-                            // Reinforced leading edge and suspension cords.
-                            CubeNode(size = Size(3.7f, 0.07f, 0.08f), position = Position(0f, 2.74f, -0.78f), materialInstance = materials.unlit(glider.trimColor))
-                            for (x in listOf(-1.95f, -1.15f, -0.38f, 0.38f, 1.15f, 1.95f)) {
-                                CubeNode(size = Size(0.045f, 1.70f, 0.045f), position = Position(x * 0.72f, 1.82f, 0.05f), materialInstance = materials.unlit(glider.trimColor))
-                            }
-                        }
+                        CubeNode(
+                            size = Size(3.8f, 0.16f, 1.75f),
+                            position = Position(0f, 2.65f, 0f),
+                            materialInstance = materials.lit(glider.primaryColor, 0.25f, 0.45f),
+                            apply = { nodes.playerWing = this; isVisible = false }
+                        )
                     }
                 }
 
-                // Bots / Allies GLB instances (reusing loaded models)
+                // Bots / Allies GLB instances (reusing loaded models + visible 3D weapon rigs)
                 for (bot in engine.bots) {
                     val slot = plan.botSlots[bot.id] ?: continue
                     val botInst = readyInstances[slot.first]?.get(slot.second) ?: continue
+                    val botRig = remember(bot.id) { nodes.botWeapons.getOrPut(bot.id) { WeaponRigNodes() } }
                     Node(apply = { nodes.botWraps[bot.id] = this }) {
                         ModelNode(
                             modelInstance = botInst,
@@ -700,6 +921,45 @@ private fun CombatInstancedScene(
                             centerOrigin = Position(x = 0f, y = -1f, z = 0f),
                             apply = { nodes.botModelNodes[bot.id] = this }
                         )
+                        Node(apply = { botRig.root = this }) {
+                            CubeNode(
+                                size = Size(1f, 1f, 1f),
+                                materialInstance = materials.lit(0xFF1F2937, 0.55f, 0.35f),
+                                apply = { botRig.body = this }
+                            )
+                            CubeNode(
+                                size = Size(1f, 1f, 1f),
+                                materialInstance = materials.lit(0xFF0F172A, 0.72f, 0.28f),
+                                apply = { botRig.barrel = this }
+                            )
+                            CubeNode(
+                                size = Size(1f, 1f, 1f),
+                                materialInstance = materials.lit(0xFF334155, 0.35f, 0.45f),
+                                apply = { botRig.mag = this }
+                            )
+                            CubeNode(
+                                size = Size(1f, 1f, 1f),
+                                materialInstance = materials.unlit(bot.weapon.accentColor),
+                                apply = { botRig.accent = this }
+                            )
+                            SphereNode(
+                                radius = 0.08f,
+                                stacks = 6,
+                                slices = 8,
+                                materialInstance = materials.unlit(0xFFFFF8D6),
+                                apply = { botRig.muzzleCore = this; isVisible = false }
+                            )
+                            CubeNode(
+                                size = Size(1f, 1f, 1f),
+                                materialInstance = materials.unlit(0xFFFFD54F),
+                                apply = { botRig.muzzleCrossH = this; isVisible = false }
+                            )
+                            CubeNode(
+                                size = Size(1f, 1f, 1f),
+                                materialInstance = materials.unlit(0xFFFFA726),
+                                apply = { botRig.muzzleCrossV = this; isVisible = false }
+                            )
+                        }
                         TorusNode(
                             majorRadius = 0.85f,
                             minorRadius = 0.05f,
@@ -829,17 +1089,13 @@ private fun CombatInstancedScene(
     }
 
     // Apply after SceneView so renderQuality preset cannot re-enable shadows, post-processing, or full resolution
-    LaunchedEffect(svView, mainLightNode, isLowQuality, readyInstances, neoSkybox, neoIndirectLight) {
+    LaunchedEffect(svView, mainLightNode, isLowQuality, readyInstances, bermudaSkybox, bermudaIndirectLight) {
         mainLightNode?.isShadowCaster = false
-        if (isNeoCity) {
-            mainLightNode?.intensity = 220_000f
-        }
+        mainLightNode?.intensity = 185_000f
         try {
-            if (isNeoCity) {
-                svView.scene?.let { sc ->
-                    if (neoSkybox != null) sc.skybox = neoSkybox
-                    if (neoIndirectLight != null) sc.indirectLight = neoIndirectLight
-                }
+            svView.scene?.let { sc ->
+                if (bermudaSkybox != null) sc.skybox = bermudaSkybox
+                if (bermudaIndirectLight != null) sc.indirectLight = bermudaIndirectLight
             }
             svView.isShadowingEnabled = false
             svView.isPostProcessingEnabled = false
@@ -890,9 +1146,36 @@ private fun isAnimCulled(
     return dot < 0.05f
 }
 
+private fun computeBodyDynamics(
+    entity: FighterEntity,
+    state: ActorAnimState,
+    dt: Float
+) {
+    // Landing squash/recovery bounce
+    if (entity.grounded && !state.wasGrounded) {
+        state.landSquash = 0.12f
+    }
+    state.wasGrounded = entity.grounded
+    state.landSquash = (state.landSquash - dt * 0.8f).coerceAtLeast(0f)
+
+    val speedSq = entity.vel.x * entity.vel.x + entity.vel.z * entity.vel.z
+    val targetPitch = when {
+        !entity.alive -> 0f
+        entity.slideTimer > 0f -> 22f
+        entity.hitFlash > 0f -> entity.hitFlash * 8f
+        entity.sprinting && speedSq > 16f && entity.shootAnimTimer <= 0f -> -7f
+        entity.grounded && speedSq > 6f -> -3.5f
+        else -> 0f
+    }
+    val blend = (dt * 12f).coerceIn(0f, 1f)
+    state.leanPitchDeg += (targetPitch - state.leanPitchDeg) * blend
+    state.leanRollDeg += (0f - state.leanRollDeg) * blend
+}
+
 private fun syncDynamicCombatNodes(
     engine: CombatEngine,
     nodes: CombatDynamicNodes,
+    materials: CombatMaterialBank,
     totalTime: Float,
     dt: Float,
     isLowQuality: Boolean
@@ -912,40 +1195,43 @@ private fun syncDynamicCombatNodes(
     // Player (stays visible when dead so death animation finishes and holds its last pose)
     val p = engine.player
     val pVisible = engine.brPhase != BrPhase.DROPSHIP
+    val pParachuting = engine.brPhase == BrPhase.PARACHUTE
     nodes.playerWrap?.let { wrap ->
         wrap.isVisible = pVisible
         if (pVisible) {
+            computeBodyDynamics(p, nodes.playerAnim, dt)
+            val squashY = 1f - nodes.playerAnim.landSquash
+            val squashXZ = 1f + nodes.playerAnim.landSquash * 0.45f
             wrap.position = Position(p.pos.x, p.pos.y, p.pos.z)
-            wrap.rotation = Rotation(y = p.yaw * radToDeg)
-            wrap.scale = Scale(1f)
-            updateModelAnimation(nodes.playerModelNode, nodes.playerAnim, resolveFighterAnim(p, nodes.playerAnim.current == GlbAnim.SLIDE), dt)
+            wrap.rotation = Rotation(
+                x = nodes.playerAnim.leanPitchDeg,
+                y = p.yaw * radToDeg,
+                z = nodes.playerAnim.leanRollDeg
+            )
+            wrap.scale = Scale(squashXZ, squashY, squashXZ)
+            val desired = resolveFighterAnim(p, nodes.playerAnim)
+            val playSpeed = computeAnimPlaySpeed(desired, nodes.playerAnim.clipDurationSec, p)
+            updateModelAnimation(nodes.playerModelNode, nodes.playerAnim, desired, dt, playSpeed)
+            syncWeaponRig(nodes.playerWeapon, p, materials, totalTime, visible = pVisible && !pParachuting)
         }
     }
-    if (engine.brPhase == BrPhase.PARACHUTE && p.alive) {
-        nodes.parachuteDeploySec = (nodes.parachuteDeploySec + dt).coerceAtMost(0.72f)
-        val deploy = (nodes.parachuteDeploySec / 0.72f).coerceIn(0.04f, 1f)
-        nodes.playerWing?.let { canopy ->
-            canopy.isVisible = true
-            canopy.scale = Scale(deploy, deploy, deploy)
-            canopy.rotation = Rotation(z = sin(totalTime * 3.8f) * (1.8f * deploy), y = sin(totalTime * 1.7f) * 2.2f)
-        }
-    } else {
-        nodes.parachuteDeploySec = 0f
-        nodes.playerWing?.let {
-            it.isVisible = false
-            it.scale = Scale(1f)
-            it.rotation = Rotation()
-        }
-    }
+    nodes.playerWing?.isVisible = p.alive && pParachuting
 
     // Bots (skip animating distant or off-camera alive bots; dead bots finish death pose once and freeze)
     for (b in engine.bots) {
         val wrap = nodes.botWraps[b.id] ?: continue
         wrap.isVisible = true
-        wrap.position = Position(b.pos.x, b.pos.y, b.pos.z)
-        wrap.rotation = Rotation(y = b.yaw * radToDeg)
-        wrap.scale = Scale(1f)
         val animState = nodes.botAnims.getOrPut(b.id) { ActorAnimState() }
+        computeBodyDynamics(b, animState, dt)
+        val squashY = 1f - animState.landSquash
+        val squashXZ = 1f + animState.landSquash * 0.45f
+        wrap.position = Position(b.pos.x, b.pos.y, b.pos.z)
+        wrap.rotation = Rotation(
+            x = animState.leanPitchDeg,
+            y = b.yaw * radToDeg,
+            z = animState.leanRollDeg
+        )
+        wrap.scale = Scale(squashXZ, squashY, squashXZ)
         val botNode = nodes.botModelNodes[b.id]
         val culled = b.alive && isAnimCulled(cam.x, cam.y, cam.z, fwdX, fwdY, fwdZ, b.pos, maxAnimDistSq)
         if (culled) {
@@ -956,16 +1242,23 @@ private fun syncDynamicCombatNodes(
                 } catch (_: Exception) {
                 }
             }
+            nodes.botWeapons[b.id]?.root?.isVisible = false
         } else {
             if (animState.pausedByCulling) {
                 animState.pausedByCulling = false
                 animState.current = null
             }
-            updateModelAnimation(botNode, animState, resolveFighterAnim(b, animState.current == GlbAnim.SLIDE), dt)
+            val desired = resolveFighterAnim(b, animState)
+            val playSpeed = computeAnimPlaySpeed(desired, animState.clipDurationSec, b)
+            updateModelAnimation(botNode, animState, desired, dt, playSpeed)
+            nodes.botWeapons[b.id]?.let { rig ->
+                syncWeaponRig(rig, b, materials, totalTime, visible = b.alive)
+            }
         }
         nodes.botDownedRings[b.id]?.let { ring ->
-            ring.isVisible = b.alive && b.downed
-            if (b.alive && b.downed) {
+            val showRing = b.alive && b.downed
+            if (ring.isVisible != showRing) ring.isVisible = showRing
+            if (showRing) {
                 ring.rotation = Rotation(y = totalTime * 120f)
             }
         }
@@ -1017,7 +1310,6 @@ private fun syncDynamicCombatNodes(
         if (show) {
             val sp = engine.dropshipPos
             ds.position = Position(sp.x, sp.y, sp.z)
-            ds.rotation = Rotation(y = -50f)
         }
     }
 
@@ -1093,7 +1385,7 @@ private fun syncDynamicCombatNodes(
         }
     }
 
-    // Tracers
+    // Tracers (3D-pitched along real bullet ray + weapon-colored + life taper + cached material bind)
     val tracers = engine.tracers
     for (i in 0 until MAX_TRACER_NODES) {
         val node = nodes.tracerNodes[i] ?: continue
@@ -1102,27 +1394,41 @@ private fun syncDynamicCombatNodes(
             val mid = (t.start + t.end) * 0.5f
             val delta = t.end - t.start
             val len = delta.length().coerceAtLeast(0.1f)
+            val horiz = sqrt((delta.x * delta.x + delta.z * delta.z).coerceAtLeast(0.0001f))
             val yaw = atan2(delta.x, delta.z) * radToDeg
-            node.isVisible = true
+            val pitch = -atan2(delta.y, horiz) * radToDeg
+            val lifeFrac = (t.life / t.maxLife.coerceAtLeast(0.01f)).coerceIn(0.15f, 1f)
+            if (!node.isVisible) node.isVisible = true
+            val colorKey = t.color and 0xFFFFFFFFL
+            if (nodes.tracerLastColors[i] != colorKey) {
+                nodes.tracerLastColors[i] = colorKey
+                node.materialInstance = materials.unlit(t.color)
+            }
             node.position = Position(mid.x, mid.y, mid.z)
-            node.rotation = Rotation(y = yaw)
-            node.scale = Scale(1f, 1f, len)
-        } else {
+            node.rotation = Rotation(x = pitch, y = yaw)
+            node.scale = Scale(lifeFrac * 1.15f, lifeFrac * 1.15f, len)
+        } else if (node.isVisible) {
             node.isVisible = false
         }
     }
 
-    // Sparks
+    // Sparks (impact-colored + cached material bind to avoid JNI churn)
     val sparks = engine.particles
     for (i in 0 until MAX_SPARK_NODES) {
         val node = nodes.sparkNodes[i] ?: continue
         if (i < sparks.size) {
             val sp = sparks[i]
-            val s = (sp.life / sp.maxLife).coerceIn(0.2f, 1f) * (sp.size * 5f).coerceIn(0.6f, 2.2f)
-            node.isVisible = true
+            val lifeFrac = (sp.life / sp.maxLife.coerceAtLeast(0.01f)).coerceIn(0.15f, 1f)
+            val s = lifeFrac * (sp.size * 5.8f).coerceIn(0.65f, 2.5f)
+            if (!node.isVisible) node.isVisible = true
+            val colorKey = sp.color and 0xFFFFFFFFL
+            if (nodes.sparkLastColors[i] != colorKey) {
+                nodes.sparkLastColors[i] = colorKey
+                node.materialInstance = materials.unlit(sp.color)
+            }
             node.position = Position(sp.pos.x, sp.pos.y, sp.pos.z)
             node.scale = Scale(s)
-        } else {
+        } else if (node.isVisible) {
             node.isVisible = false
         }
     }

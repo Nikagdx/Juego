@@ -575,15 +575,7 @@ class Cyber3DRenderer(
             drawMesh(sphereMesh, pt.pos.x, pt.pos.y, pt.pos.z, 0f, 0f, pt.size * 1.4f, pt.size * 1.4f, pt.size * 1.4f, pt.color, 1.0f, 0.4f, a)
         }
 
-        if (rainEnabled && engine.mapId == MapId.NEON_CITY && graphicsQuality.ordinal >= GraphicsQuality.HIGH.ordinal) {
-            val dropCount = if (graphicsQuality == GraphicsQuality.ULTRA) 65 else 38
-            for (k in 0 until minOf(dropCount, rainDrops.size)) {
-                val r = rainDrops[k]
-                r.y -= r.speed * dt
-                if (r.y < 0f) r.y = 11f
-                drawMesh(cubeMesh, p.pos.x + r.x, r.y, p.pos.z + r.z, 0f, 0f, 0.018f, 0.48f, 0.018f, 0xFF7DD3FC, 0.9f, 0.1f, 0.25f)
-            }
-        }
+        // Unified Isla Bermuda uses clear sunlit weather (no cyberpunk neon rain)
     }
 
     /**

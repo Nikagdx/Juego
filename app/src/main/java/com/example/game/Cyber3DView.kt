@@ -63,10 +63,31 @@ import io.github.sceneview.math.Rotation
 import io.github.sceneview.math.Scale
 import io.github.sceneview.rememberCameraNode
 import io.github.sceneview.rememberEngine
+import io.github.sceneview.rememberMainLightNode
 import io.github.sceneview.rememberMaterialLoader
 import io.github.sceneview.rememberModelLoadState
 import io.github.sceneview.rememberModelLoader
 import kotlin.math.PI
+
+private fun io.github.sceneview.node.ModelNode.playIdleAnimationSafe() {
+    try {
+        val count = animationCount
+        var targetIdx = -1
+        for (i in 0 until count) {
+            val clipName = animator.getAnimationName(i) ?: ""
+            if (clipName.equals("idle", ignoreCase = true) || clipName.contains("idle", ignoreCase = true)) {
+                targetIdx = i
+                break
+            }
+        }
+        playingAnimations.clear()
+        if (targetIdx >= 0) {
+            playAnimation(targetIdx, speed = 1f, loop = true)
+        } else if (count > 0) {
+            playAnimation(0, speed = 1f, loop = true)
+        }
+    } catch (_: Exception) {}
+}
 
 @androidx.compose.runtime.Stable
 class Cyber3DPreviewController(
@@ -242,6 +263,11 @@ fun Cyber3DLobbyView(
                     } else null
                 }
 
+                val mainLightNode = rememberMainLightNode(engine) {
+                    intensity = 150_000f
+                    isShadowCaster = shadowsEnabled
+                }
+
                 if (showCircularPlatform && platformMat != null && ringMat != null) {
                     val lobbyCameraNode = rememberCameraNode(engine) {
                         position = Position(x = 0f, y = 1.32f, z = 4.45f)
@@ -255,6 +281,7 @@ fun Cyber3DLobbyView(
                         modelLoader = modelLoader,
                         materialLoader = materialLoader,
                         cameraNode = lobbyCameraNode,
+                        mainLightNode = mainLightNode,
                         cameraManipulator = null,
                         autoCenterContent = false,
                         autoFitContent = false,
@@ -282,12 +309,11 @@ fun Cyber3DLobbyView(
                                 Node(scale = Scale(zoom.coerceIn(0.65f, 1.8f))) {
                                     ModelNode(
                                         modelInstance = loadState.instance,
-                                        autoAnimate = true,
-                                        animationName = "idle",
-                                        animationLoop = true,
+                                        autoAnimate = false,
                                         scaleToUnits = 1.85f,
                                         centerOrigin = Position(x = 0f, y = -1f, z = 0f),
-                                        rotation = Rotation(x = 0f, y = yawDeg, z = 0f)
+                                        rotation = Rotation(x = 0f, y = yawDeg, z = 0f),
+                                        apply = { playIdleAnimationSafe() }
                                     )
                                 }
                             }
@@ -299,6 +325,7 @@ fun Cyber3DLobbyView(
                         engine = engine,
                         modelLoader = modelLoader,
                         materialLoader = materialLoader,
+                        mainLightNode = mainLightNode,
                         renderQuality = renderQuality,
                         stage = SceneStage(
                             groundShadow = shadowsEnabled,
@@ -311,12 +338,11 @@ fun Cyber3DLobbyView(
                                 Node(scale = Scale(zoom.coerceIn(0.65f, 1.8f))) {
                                     ModelNode(
                                         modelInstance = loadState.instance,
-                                        autoAnimate = true,
-                                        animationName = "idle",
-                                        animationLoop = true,
+                                        autoAnimate = false,
                                         scaleToUnits = 1.85f,
                                         centerOrigin = Position(x = 0f, y = 0f, z = 0f),
-                                        rotation = Rotation(x = 0f, y = yawDeg, z = 0f)
+                                        rotation = Rotation(x = 0f, y = yawDeg, z = 0f),
+                                        apply = { playIdleAnimationSafe() }
                                     )
                                 }
                             }

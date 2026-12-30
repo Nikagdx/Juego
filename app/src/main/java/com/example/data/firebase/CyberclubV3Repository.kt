@@ -1217,7 +1217,13 @@ class CyberclubV3Repository(private val db: FirebaseFirestore) {
         )
     }
 
-    suspend fun sendMatchInvite(me: UserProfile, targetUid: String, mode: String, teamSize: String): Result<Unit> = runCatchingV3 {
+    suspend fun sendMatchInvite(
+        me: UserProfile,
+        targetUid: String,
+        mode: String,
+        teamSize: String,
+        status: String = "PENDING"
+    ): Result<Unit> = runCatchingV3 {
         val uid = requireUid()
         val id = "inv_" + UUID.randomUUID().toString().replace("-", "").take(10)
         db.collection("users").document(targetUid).collection("invites").document(id).set(
@@ -1226,10 +1232,54 @@ class CyberclubV3Repository(private val db: FirebaseFirestore) {
                 "fromName" to me.displayName,
                 "mode" to mode,
                 "teamSize" to teamSize,
-                "status" to "PENDING",
+                "status" to status,
                 "createdAt" to FieldValue.serverTimestamp()
             )
         ).await()
+    }
+
+    suspend fun acceptMatchInvite(me: UserProfile, invite: MatchInvite): Result<Unit> = runCatchingV3 {
+        val uid = requireUid()
+        if (invite.id.isNotBlank()) {
+            db.collection("users").document(uid).collection("invites").document(invite.id).delete().await()
+        }
+        if (invite.fromUid.isNotBlank() && invite.fromUid != uid) {
+            val confirmId = "duo_" + UUID.randomUUID().toString().replace("-", "").take(10)
+            db.collection("users").document(invite.fromUid).collection("invites").document(confirmId).set(
+                mapOf(
+                    "fromUid" to uid,
+                    "fromName" to me.displayName,
+                    "mode" to invite.mode,
+                    "teamSize" to "DUO",
+                    "status" to "PARTNER_JOINED",
+                    "createdAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+        }
+    }
+
+    suspend fun declineMatchInvite(inviteId: String): Result<Unit> = runCatchingV3 {
+        val uid = requireUid()
+        if (inviteId.isNotBlank()) {
+            db.collection("users").document(uid).collection("invites").document(inviteId).delete().await()
+        }
+    }
+
+    suspend fun leaveDuoPartner(me: UserProfile, partnerUid: String): Result<Unit> = runCatchingV3 {
+        val uid = requireUid()
+        if (partnerUid.isNotBlank() && partnerUid != uid) {
+            val leaveId = "bye_" + UUID.randomUUID().toString().replace("-", "").take(10)
+            db.collection("users").document(partnerUid).collection("invites").document(leaveId).set(
+                mapOf(
+                    "fromUid" to uid,
+                    "fromName" to me.displayName,
+                    "mode" to "BATTLE_ROYALE",
+                    "teamSize" to "DUO",
+                    "status" to "PARTNER_LEFT",
+                    "createdAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+        }
     }
 
     private suspend fun writeAudit(

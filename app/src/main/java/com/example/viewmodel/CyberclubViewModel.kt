@@ -20,6 +20,7 @@ import com.example.data.model.ClanInfo
 import com.example.data.model.ControlConfig
 import com.example.data.model.CurrencyTransaction
 import com.example.data.model.CustomRoomConfig
+import com.example.data.model.DuoPartner
 import com.example.data.model.EvolutionCatalog
 import com.example.data.model.FriendEntry
 import com.example.data.model.GameCatalog
@@ -58,6 +59,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
@@ -352,6 +354,13 @@ class CyberclubViewModel(
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
     }
 
+    val pendingInvites: StateFlow<List<MatchInvite>> = invites
+        .map { list -> list.filter { it.status == "PENDING" } }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+
+    private val _duoPartner = MutableStateFlow<DuoPartner?>(null)
+    val duoPartner: StateFlow<DuoPartner?> = _duoPartner.asStateFlow()
+
     val chatMessages: StateFlow<List<ChatMessage>> = if (isGuest) {
         MutableStateFlow<List<ChatMessage>>(emptyList()).asStateFlow()
     } else {
@@ -498,6 +507,37 @@ class CyberclubViewModel(
                 val res = repository.ensureUserProfile(firebaseUser)
                 if (res.isFailure && _cachedProfile.value == null) {
                     _isProfileLoading.value = false
+                }
+            }
+            viewModelScope.launch {
+                invites.collect { list ->
+                    for (inv in list) {
+                        when (inv.status) {
+                            "PARTNER_JOINED" -> {
+                                if (inv.fromUid.isNotBlank() && inv.fromUid != uid) {
+                                    _duoPartner.value = DuoPartner(
+                                        uid = inv.fromUid,
+                                        displayName = inv.fromName.ifBlank { "Compañero" },
+                                        ready = true
+                                    )
+                                    if (!_selectedMode.value.isBattleRoyale) {
+                                        _selectedMode.value = GameMode.BATTLE_ROYALE
+                                    }
+                                    selectBrTeamSize(BrTeamSize.DUO)
+                                    _statusBanner.value = "¡${inv.fromName.ifBlank { "Tu amigo" }} se unió a tu Dúo!"
+                                    audioEngine.playRewardClaim()
+                                }
+                                viewModelScope.launch { v3Repository.declineMatchInvite(inv.id) }
+                            }
+                            "PARTNER_LEFT" -> {
+                                if (_duoPartner.value?.uid == inv.fromUid) {
+                                    _duoPartner.value = null
+                                    _statusBanner.value = "${inv.fromName.ifBlank { "Tu compañero" }} salió del equipo."
+                                }
+                                viewModelScope.launch { v3Repository.declineMatchInvite(inv.id) }
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -865,10 +905,15 @@ class CyberclubViewModel(
         activeTournamentRound = null
         isTournamentSession = false
         _isTournamentMatch.value = false
+        val effectiveTeamSize = if (_duoPartner.value != null && _selectedMode.value.isBattleRoyale) {
+            BrTeamSize.DUO
+        } else {
+            controlConfig.value.brTeamSize
+        }
         launchMatchInternal(
             mode = _selectedMode.value,
             mapId = _selectedMap.value,
-            teamSize = controlConfig.value.brTeamSize,
+            teamSize = effectiveTeamSize,
             botDifficulty = controlConfig.value.botDifficulty,
             customConfig = null
         )
@@ -974,7 +1019,8 @@ class CyberclubViewModel(
             aimAssistEnabled = cfg.aimAssistEnabled,
             brAutoLoot = cfg.brAutoLoot,
             customConfig = customConfig,
-            lowQualityMatch = graphicsQuality.value == GraphicsQuality.LOW || graphicsQuality.value == GraphicsQuality.MEDIUM
+            lowQualityMatch = graphicsQuality.value == GraphicsQuality.LOW || graphicsQuality.value == GraphicsQuality.MEDIUM,
+            allyNames = listOfNotNull(_duoPartner.value?.displayName)
         ).apply {
             onShotEvent = { audioEngine.playShot(it.category) }
             onHitEvent = { audioEngine.playHit() }
@@ -1389,11 +1435,72 @@ class CyberclubViewModel(
     }
 
     fun sendMatchInvite(targetUid: String, onDone: (String) -> Unit) {
-        if (isGuest) { onDone("Inicia sesión con Google para invitar amigos."); return }
+        if (isGuest) { onDone("Inicia sesión con Google para invitar amigos a Dúo."); return }
+        val me = profile.value ?: return
+        if (!_selectedMode.value.isBattleRoyale) {
+            _selectedMode.value = GameMode.BATTLE_ROYALE
+        }
+        selectBrTeamSize(BrTeamSize.DUO)
+        viewModelScope.launch {
+            val res = v3Repository.sendMatchInvite(me, targetUid, _selectedMode.value.label, BrTeamSize.DUO.label)
+            if (res.isSuccess) {
+                audioEngine.playUiClick()
+                _statusBanner.value = "Invitación de Dúo enviada."
+            }
+            onDone(if (res.isSuccess) "Invitación de Dúo enviada." else (res.exceptionOrNull()?.message ?: "Error al invitar."))
+        }
+    }
+
+    fun inviteFriendToDuo(friend: FriendEntry, onDone: (String) -> Unit) {
+        if (isGuest) { onDone("Inicia sesión con Google para invitar amigos a Dúo."); return }
+        if (friend.status == "PENDING") {
+            onDone("Primero acepta la solicitud de amistad.")
+            return
+        }
+        sendMatchInvite(friend.friendUid, onDone)
+    }
+
+    fun acceptMatchInvite(invite: MatchInvite, onDone: (String) -> Unit = {}) {
+        if (isGuest) { onDone("Inicia sesión con Google para unirte a un Dúo."); return }
         val me = profile.value ?: return
         viewModelScope.launch {
-            val res = v3Repository.sendMatchInvite(me, targetUid, _selectedMode.value.label, controlConfig.value.brTeamSize.label)
-            onDone(if (res.isSuccess) "Invitación enviada." else (res.exceptionOrNull()?.message ?: "Error."))
+            val res = v3Repository.acceptMatchInvite(me, invite)
+            if (res.isSuccess) {
+                _duoPartner.value = DuoPartner(
+                    uid = invite.fromUid,
+                    displayName = invite.fromName.ifBlank { "Compañero" },
+                    ready = true
+                )
+                if (!_selectedMode.value.isBattleRoyale) {
+                    _selectedMode.value = GameMode.BATTLE_ROYALE
+                }
+                selectBrTeamSize(BrTeamSize.DUO)
+                _statusBanner.value = "Equipo Dúo listo con ${invite.fromName}."
+                audioEngine.playRewardClaim()
+                onDone("Te uniste al Dúo con ${invite.fromName}.")
+            } else {
+                onDone(res.exceptionOrNull()?.message ?: "No se pudo aceptar la invitación.")
+            }
+        }
+    }
+
+    fun declineMatchInvite(invite: MatchInvite, onDone: (String) -> Unit = {}) {
+        if (isGuest) return
+        viewModelScope.launch {
+            val res = v3Repository.declineMatchInvite(invite.id)
+            onDone(if (res.isSuccess) "Invitación rechazada." else (res.exceptionOrNull()?.message ?: "Error."))
+        }
+    }
+
+    fun leaveDuoTeam() {
+        val current = _duoPartner.value ?: return
+        _duoPartner.value = null
+        _statusBanner.value = "Saliste del equipo Dúo."
+        val me = profile.value
+        if (!isGuest && me != null) {
+            viewModelScope.launch {
+                v3Repository.leaveDuoPartner(me, current.uid)
+            }
         }
     }
 

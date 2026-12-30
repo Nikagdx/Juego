@@ -343,7 +343,9 @@ data class HudSnapshot(
     val elimFeed: List<String> = emptyList(),
     val spectateTargetName: String? = null,
     val equippedAttachments: List<String> = emptyList(),
-    val damagePopups: List<ProjectedDamagePopup> = emptyList()
+    val damagePopups: List<ProjectedDamagePopup> = emptyList(),
+    val recoilKick: Float = 0f,
+    val moveSpeedNorm: Float = 0f
 )
 
 /**
@@ -371,7 +373,8 @@ class CombatEngine(
     @Volatile var aimAssistEnabled: Boolean = true,
     @Volatile var brAutoLoot: Boolean = true,
     val customConfig: CustomRoomConfig? = null,
-    val lowQualityMatch: Boolean = false
+    val lowQualityMatch: Boolean = false,
+    private val allyNames: List<String> = emptyList()
 ) {
     val map: MapGeometry = MapDefinitions.build(mapId)
     val playerCharacter: CharacterDef = GameCatalog.character(playerCharacterId)
@@ -382,6 +385,10 @@ class CombatEngine(
     var secondaryWeapon: WeaponDef = GameCatalog.weapon(secondaryWeaponId)
         private set
     private var usingPrimarySlot: Boolean = true
+    private var primaryAmmoInMag: Int = primaryWeapon.magSize
+    private var primaryReserveAmmo: Int = primaryWeapon.reserveAmmo
+    private var secondaryAmmoInMag: Int = secondaryWeapon.magSize
+    private var secondaryReserveAmmo: Int = secondaryWeapon.reserveAmmo
 
     val player: FighterEntity
     val bots: MutableList<FighterEntity> = mutableListOf()
@@ -411,7 +418,7 @@ class CombatEngine(
         private set
     var brWaitTimer: Float = if (mode.isBattleRoyale) 3.0f else 0f
         private set
-    var dropshipPos: Vec3 = Vec3(-map.halfSize * 0.8f, 22f, -map.halfSize * 0.7f)
+    var dropshipPos: Vec3 = Vec3(-map.halfSize * 0.8f, 26f, -map.halfSize * 0.7f)
         private set
     var safeZoneCenter: Vec3 = Vec3.ZERO
         private set
@@ -504,6 +511,14 @@ class CombatEngine(
     private var playerInQuantumField: Boolean = false
     private var footstepAccum: Float = 0f
 
+    // Phase 3: Recoil recovery, dynamic bloom & camera shake state
+    private var recoilPitchAccum: Float = 0f
+    private var shotBloomDeg: Float = 0f
+    private var timeSinceLastShot: Float = 5f
+    private var cameraShakeIntensity: Float = 0f
+    private var cameraShakeTime: Float = 0f
+    private var currentCamDist: Float = baseCameraDistance
+
     // Audio callbacks
     var onShotEvent: ((WeaponDef) -> Unit)? = null
     var onHitEvent: (() -> Unit)? = null
@@ -575,6 +590,9 @@ class CombatEngine(
         if (paused || phase == MatchPhase.MATCH_END) return
         player.yaw += deltaYawRad
         player.pitch = (player.pitch + deltaPitchRad).coerceIn(-0.68f, 0.72f)
+        if (deltaPitchRad < 0f && recoilPitchAccum > 0f) {
+            recoilPitchAccum = max(0f, recoilPitchAccum + deltaPitchRad)
+        }
     }
 
     fun jump() {
@@ -633,11 +651,20 @@ class CombatEngine(
 
     fun swapWeapon() {
         if (paused || !player.alive || phase != MatchPhase.PLAYING) return
+        // Preserve real ammo for the slot we are leaving
+        if (usingPrimarySlot) {
+            primaryAmmoInMag = player.ammoInMag
+            primaryReserveAmmo = player.reserveAmmo
+        } else {
+            secondaryAmmoInMag = player.ammoInMag
+            secondaryReserveAmmo = player.reserveAmmo
+        }
         usingPrimarySlot = !usingPrimarySlot
         player.weapon = if (usingPrimarySlot) primaryWeapon else secondaryWeapon
-        player.ammoInMag = player.weapon.magSize
-        player.reserveAmmo = player.weapon.reserveAmmo
+        player.ammoInMag = if (usingPrimarySlot) primaryAmmoInMag else secondaryAmmoInMag
+        player.reserveAmmo = if (usingPrimarySlot) primaryReserveAmmo else secondaryReserveAmmo
         player.reloadingSec = 0f
+        shotBloomDeg = 0f
         val isBlitz = player.character.id == CharacterId.BLITZ
         player.fireCooldownSec = if (isBlitz) 0.16f else 0.25f
         if (isBlitz) weaponSwapSpeedBonusTimer = 2.5f
@@ -647,11 +674,14 @@ class CombatEngine(
     fun equipTrainingWeapon(weaponId: String) {
         val next = GameCatalog.applyAttachments(GameCatalog.weapon(weaponId), equippedAttachmentIds)
         primaryWeapon = next
+        primaryAmmoInMag = next.magSize
+        primaryReserveAmmo = next.reserveAmmo
         usingPrimarySlot = true
         player.weapon = next
         player.ammoInMag = next.magSize
         player.reserveAmmo = next.reserveAmmo
         player.reloadingSec = 0f
+        shotBloomDeg = 0f
     }
 
     // --- BR Consumables & Interactions ---
@@ -737,6 +767,8 @@ class CombatEngine(
                 val wId = item.weaponId ?: "cyber_ar"
                 val w = GameCatalog.applyAttachments(GameCatalog.weapon(wId), equippedAttachmentIds)
                 primaryWeapon = w
+                primaryAmmoInMag = w.magSize
+                primaryReserveAmmo += w.magSize * 2
                 if (usingPrimarySlot) {
                     player.weapon = w
                     player.ammoInMag = w.magSize
@@ -1136,7 +1168,7 @@ class CombatEngine(
                 brWaitTimer -= dt
                 if (brWaitTimer <= 0f) {
                     brPhase = BrPhase.DROPSHIP
-                    dropshipPos = Vec3(-map.halfSize * 0.78f, 22f, -map.halfSize * 0.65f)
+                    dropshipPos = Vec3(-map.halfSize * 0.78f, 26f, -map.halfSize * 0.65f)
                     bannerText = "NAVE DE DESPLIEGUE · PULSA SALTAR"
                     bannerTimer = 3.0f
                 }
@@ -1156,8 +1188,9 @@ class CombatEngine(
                 val nx = (player.pos.x + steer.x * 9.5f * pilotBonus * dt).coerceIn(-map.halfSize + 2f, map.halfSize - 2f)
                 val nz = (player.pos.z + steer.z * 9.5f * pilotBonus * dt).coerceIn(-map.halfSize + 2f, map.halfSize - 2f)
                 val ny = player.pos.y - 4.8f * dt
-                if (ny <= 0f) {
-                    player.pos = Vec3(nx, 0f, nz)
+                val groundY = findSupportingGroundY(nx, nz, player.pos.y, 0.48f)
+                if (ny <= groundY) {
+                    player.pos = Vec3(nx, groundY, nz)
                     player.grounded = true
                     player.vel = Vec3.ZERO
                     brPhase = BrPhase.ACTIVE
@@ -1287,20 +1320,39 @@ class CombatEngine(
         updateFighterTimers(player, dt)
         if (!player.alive || brPhase == BrPhase.PARACHUTE) return
 
-        // Vehicle driving mode
+        // Vehicle driving mode with wall sliding & enemy ramming impact
         val activeV = activeVehicleId?.let { vid -> vehicles.firstOrNull { it.id == vid } }
         if (activeV != null) {
             val steer = -input.moveX * 2.4f * dt
             activeV.yaw += steer
             val accel = -input.moveY
-            activeV.speed = (activeV.speed + accel * 18f * dt).coerceIn(-6f, 15.5f) * 0.96f
+            activeV.speed = (activeV.speed + accel * 18f * dt).coerceIn(-6f, 16.5f) * 0.96f
             val fwd = Vec3(-sin(activeV.yaw), 0f, -cos(activeV.yaw))
-            val nx = (activeV.pos.x + fwd.x * activeV.speed * dt).coerceIn(-map.halfSize + 2.2f, map.halfSize - 2.2f)
-            val nz = (activeV.pos.z + fwd.z * activeV.speed * dt).coerceIn(-map.halfSize + 2.2f, map.halfSize - 2.2f)
-            if (!collidesAny(nx, 0f, 1.5f, nz, 1.2f)) {
-                activeV.pos = Vec3(nx, 0f, nz)
-            } else {
-                activeV.speed *= -0.3f
+            var vx = (activeV.pos.x + fwd.x * activeV.speed * dt).coerceIn(-map.halfSize + 2.2f, map.halfSize - 2.2f)
+            var vz = (activeV.pos.z + fwd.z * activeV.speed * dt).coerceIn(-map.halfSize + 2.2f, map.halfSize - 2.2f)
+            val blockedX = collidesAny(vx, activeV.pos.y, activeV.pos.y + 1.5f, activeV.pos.z, 1.2f)
+            if (blockedX) vx = activeV.pos.x
+            val blockedZ = collidesAny(vx, activeV.pos.y, activeV.pos.y + 1.5f, vz, 1.2f)
+            if (blockedZ) vz = activeV.pos.z
+            if (blockedX && blockedZ) {
+                activeV.speed *= -0.35f
+                cameraShakeIntensity = max(cameraShakeIntensity, 0.25f)
+            } else if (blockedX || blockedZ) {
+                activeV.speed *= 0.85f
+            }
+            activeV.pos = Vec3(vx, 0f, vz)
+            // Ramming damage against enemy fighters when moving fast
+            if (abs(activeV.speed) > 5.5f) {
+                for (b in bots) {
+                    if (b.team == CombatTeam.ENEMY && b.alive && b.pos.horizontalDistTo(activeV.pos) < 2.2f) {
+                        val ramDmg = (abs(activeV.speed) * 4.5f).coerceIn(22f, 80f)
+                        applyDamage(b, ramDmg, fromPlayer = true, isHeadshot = false, attacker = player)
+                        b.pos = b.pos + fwd * 1.8f
+                        spawnSparks(b.pos + Vec3(0f, 1.0f, 0f), 0xFFFFC83D, 8)
+                        cameraShakeIntensity = max(cameraShakeIntensity, 0.35f)
+                        activeV.speed *= 0.65f
+                    }
+                }
             }
             player.pos = activeV.pos.copy()
             player.yaw = activeV.yaw
@@ -1350,6 +1402,17 @@ class CombatEngine(
             applySoftAimAssist(dt)
         }
 
+        // Phase 3: smooth automatic recoil recovery & dynamic bloom decay
+        timeSinceLastShot += dt
+        if (timeSinceLastShot > 0.14f && recoilPitchAccum > 0f) {
+            val recover = min(recoilPitchAccum, dt * 0.42f)
+            recoilPitchAccum -= recover
+            player.pitch = (player.pitch - recover).coerceIn(-0.68f, 0.72f)
+        }
+        shotBloomDeg = max(0f, shotBloomDeg - dt * (if (input.aiming) 7.5f else 5.0f))
+        cameraShakeIntensity = max(0f, cameraShakeIntensity - dt * 1.8f)
+        cameraShakeTime += dt * 42f
+
         if (input.firing && player.fireCooldownSec <= 0f && player.reloadingSec <= 0f) {
             fireFromFighter(player, isPlayer = true)
         }
@@ -1365,7 +1428,8 @@ class CombatEngine(
 
         for (b in bots) {
             if (b.team != CombatTeam.ENEMY || !b.alive) continue
-            val targetPt = b.pos + Vec3(0f, 1.15f, 0f)
+            val targetHeight = if (b.crouching) 0.78f else 1.15f
+            val targetPt = b.pos + Vec3(0f, targetHeight, 0f)
             val delta = targetPt - eye
             val dist = delta.length()
             if (dist > 48f || dist < 1.2f) continue
@@ -1378,7 +1442,8 @@ class CombatEngine(
             }
         }
         val target = bestTarget ?: return
-        val delta = (target.pos + Vec3(0f, 1.18f, 0f)) - eye
+        val aimY = if (target.crouching) 0.80f else 1.18f
+        val delta = (target.pos + Vec3(0f, aimY, 0f)) - eye
         val horiz = sqrt(delta.x * delta.x + delta.z * delta.z).coerceAtLeast(0.01f)
         val desiredYaw = atan2(-delta.x, -delta.z)
         val desiredPitch = atan2(delta.y, horiz).coerceIn(-0.62f, 0.72f)
@@ -1581,23 +1646,50 @@ class CombatEngine(
         }
     }
 
+    private fun findSupportingGroundY(px: Float, pz: Float, curY: Float, radius: Float): Float {
+        var groundY = 0f
+        for (block in map.blocks) {
+            if (!block.blocksPlayer) continue
+            val nearX = px.coerceIn(block.minX, block.maxX)
+            val nearZ = pz.coerceIn(block.minZ, block.maxZ)
+            val dx = px - nearX
+            val dz = pz - nearZ
+            if (dx * dx + dz * dz <= radius * radius) {
+                // Only treat as standable surface if entity is above or slightly below top edge (step-up)
+                if (block.maxY <= curY + 0.55f && block.maxY > groundY) {
+                    groundY = block.maxY
+                }
+            }
+        }
+        return groundY
+    }
+
     private fun moveEntityWithCollisions(entity: FighterEntity, wishVel: Vec3, dt: Float) {
         val radius = 0.48f
         val height = if (entity.crouching) 1.25f else 1.85f
 
-        var nx = entity.pos.x + wishVel.x * dt
-        var nz = entity.pos.z + wishVel.z * dt
+        // Smooth responsive horizontal acceleration & tight damping
+        val accelRate = if (entity.grounded) 14f else 6.5f
+        val blend = (dt * accelRate).coerceIn(0f, 1f)
+        val horizVx = entity.vel.x + (wishVel.x - entity.vel.x) * blend
+        val horizVz = entity.vel.z + (wishVel.z - entity.vel.z) * blend
 
-        if (collidesAny(nx, entity.pos.y, entity.pos.y + height, entity.pos.z, radius)) nx = entity.pos.x
-        if (collidesAny(nx, entity.pos.y, entity.pos.y + height, nz, radius)) nz = entity.pos.z
+        var nx = entity.pos.x + horizVx * dt
+        var nz = entity.pos.z + horizVz * dt
+
+        if (collidesAny(nx, entity.pos.y + 0.56f, entity.pos.y + height, entity.pos.z, radius)) nx = entity.pos.x
+        if (collidesAny(nx, entity.pos.y + 0.56f, entity.pos.y + height, nz, radius)) nz = entity.pos.z
 
         val gravity = if (customConfig?.lowGravity == true) 10.8f else 19.5f
         var vy = entity.vel.y - gravity * dt
         var ny = entity.pos.y + vy * dt
-        if (ny <= 0f) {
-            ny = 0f
+        val groundY = findSupportingGroundY(nx, nz, entity.pos.y, radius)
+        if (ny <= groundY) {
+            ny = groundY
             vy = 0f
             entity.grounded = true
+        } else {
+            entity.grounded = false
         }
 
         nx = nx.coerceIn(-map.halfSize + radius + 0.2f, map.halfSize - radius - 0.2f)
@@ -1606,7 +1698,7 @@ class CombatEngine(
         val moved = abs(nx - entity.pos.x) + abs(nz - entity.pos.z)
         entity.animPhase += if (moved > 0.002f) dt * (if (entity.sprinting) 13f else 9f) else dt * 1.6f
         entity.pos = Vec3(nx, ny, nz)
-        entity.vel = Vec3(wishVel.x, vy, wishVel.z)
+        entity.vel = Vec3(horizVx, vy, horizVz)
     }
 
     private fun collidesAny(px: Float, pyBottom: Float, pyTop: Float, pz: Float, radius: Float): Boolean {
@@ -1670,15 +1762,25 @@ class CombatEngine(
         shooter.recoilKick = min(1f, shooter.recoilKick + 0.35f)
         if (isPlayer) {
             shotsFired++
-            shooter.pitch = (shooter.pitch + Math.toRadians(weapon.recoilDeg.toDouble()).toFloat() * 0.14f)
-                .coerceIn(-0.62f, 0.72f)
+            timeSinceLastShot = 0f
+            val crouchRecoilMult = if (shooter.crouching) 0.80f else 1.0f
+            val adsRecoilMult = if (shooter.aiming) 0.60f else 1.0f
+            val kickRad = Math.toRadians(weapon.recoilDeg.toDouble()).toFloat() * 0.14f * crouchRecoilMult * adsRecoilMult
+            shooter.pitch = (shooter.pitch + kickRad).coerceIn(-0.68f, 0.72f)
+            recoilPitchAccum = min(0.24f, recoilPitchAccum + kickRad)
+            shotBloomDeg = min(weapon.spreadDeg * 1.8f + 1.2f, shotBloomDeg + weapon.recoilDeg * 0.35f)
+            cameraShakeIntensity = max(cameraShakeIntensity, (weapon.recoilDeg * 0.03f).coerceIn(0.03f, 0.22f))
             onShotEvent?.invoke(weapon)
         }
 
         val eyeOrigin = shooter.pos + Vec3(0f, if (shooter.crouching) 1.05f else 1.48f, 0f)
+        val rightVec = Vec3(cos(shooter.yaw), 0f, -sin(shooter.yaw))
+        val muzzleOrigin = eyeOrigin + rightVec * 0.26f + Vec3(0f, -0.10f, 0f)
         val baseDir = directionFromAngles(shooter.yaw, shooter.pitch)
         val spreadDeg = if (isPlayer) {
-            if (shooter.aiming) weapon.spreadDeg * 0.35f else weapon.spreadDeg
+            val baseSpread = if (shooter.aiming) weapon.spreadDeg * 0.35f else weapon.spreadDeg
+            val crouchBonus = if (shooter.crouching) 0.78f else 1.0f
+            (baseSpread + shotBloomDeg * 0.45f) * crouchBonus
         } else {
             max(weapon.spreadDeg, botDifficulty.aimSpreadDeg * (2f - botAccuracyScale.coerceIn(0.4f, 1.6f)))
         }
@@ -1708,6 +1810,7 @@ class CombatEngine(
             var bestDist = weapon.range
             var hitTarget: FighterEntity? = null
             var hitHead = false
+            var hitLimb = false
             var hitWall: GlooWall? = null
 
             for (block in map.blocks) {
@@ -1728,11 +1831,13 @@ class CombatEngine(
             for (t in targets) {
                 val headCenter = t.pos + Vec3(0f, if (t.crouching) 1.08f else 1.56f, 0f)
                 val bodyCenter = t.pos + Vec3(0f, if (t.crouching) 0.65f else 0.98f, 0f)
+                val legsCenter = t.pos + Vec3(0f, 0.36f, 0f)
                 val dHead = raySphereIntersect(eyeOrigin, dir, headCenter, 0.34f, bestDist)
                 if (dHead < bestDist) {
                     bestDist = dHead
                     hitTarget = t
                     hitHead = true
+                    hitLimb = false
                     hitWall = null
                 } else {
                     val dBody = raySphereIntersect(eyeOrigin, dir, bodyCenter, 0.56f, bestDist)
@@ -1740,13 +1845,23 @@ class CombatEngine(
                         bestDist = dBody
                         hitTarget = t
                         hitHead = false
+                        hitLimb = false
                         hitWall = null
+                    } else if (!t.crouching) {
+                        val dLegs = raySphereIntersect(eyeOrigin, dir, legsCenter, 0.42f, bestDist)
+                        if (dLegs < bestDist) {
+                            bestDist = dLegs
+                            hitTarget = t
+                            hitHead = false
+                            hitLimb = true
+                            hitWall = null
+                        }
                     }
                 }
             }
 
             val endPt = eyeOrigin + dir * bestDist
-            tracers.add(BulletTracer(eyeOrigin + dir * 0.8f, endPt, weapon.accentColor, 0.085f, 0.085f))
+            tracers.add(BulletTracer(muzzleOrigin + dir * 0.45f, endPt, weapon.accentColor, 0.085f, 0.085f))
 
             if (hitWall != null) {
                 val wallDmg = weapon.damage * (if (isPlayer) 1f else 0.55f)
@@ -1755,7 +1870,26 @@ class CombatEngine(
                 spawnSparks(endPt, 0xFF00E5FF, 5)
             } else if (hitTarget != null) {
                 val dmgFactor = if (isPlayer) effectiveDamageScale(player.character.id) else (0.48f * botDifficulty.damageMult)
-                val rawDmg = weapon.damage * (if (hitHead && isPlayer) weapon.headshotMultiplier else 1f) * dmgFactor
+                val falloffStart = when (weapon.category) {
+                    WeaponCategory.SHOTGUN -> 14f
+                    WeaponCategory.SMG -> 22f
+                    WeaponCategory.PISTOL -> 24f
+                    WeaponCategory.ASSAULT_RIFLE -> 36f
+                    WeaponCategory.SNIPER -> weapon.range
+                    else -> weapon.range
+                }
+                val falloffMult = if (bestDist <= falloffStart || weapon.range <= falloffStart) {
+                    1f
+                } else {
+                    val tFall = ((bestDist - falloffStart) / (weapon.range - falloffStart)).coerceIn(0f, 1f)
+                    1f - tFall * 0.35f
+                }
+                val zoneMult = when {
+                    hitHead && isPlayer -> weapon.headshotMultiplier
+                    hitLimb -> 0.85f
+                    else -> 1f
+                }
+                val rawDmg = weapon.damage * zoneMult * dmgFactor * falloffMult
                 applyDamage(hitTarget, rawDmg, isPlayer, hitHead, shooter)
                 spawnSparks(endPt, if (hitHead) 0xFFFFC83D else 0xFFFF2A85, 6)
             } else {
@@ -1822,6 +1956,7 @@ class CombatEngine(
             }
         } else if (target.id == "player") {
             hurtVignetteAlpha = min(1f, hurtVignetteAlpha + (if (isStorm) 0.18f else 0.55f))
+            if (!isStorm) cameraShakeIntensity = max(cameraShakeIntensity, 0.24f)
         }
 
         if (target.hp <= 0f) {
@@ -1951,7 +2086,12 @@ class CombatEngine(
             if (d < safeDist) safeDist = max(0.55f, d - 0.35f)
         }
 
-        val desiredCam = anchor + backDir * safeDist
+        val desiredCamDist = safeDist
+        val distLerp = if (desiredCamDist < currentCamDist) (dt * 28f).coerceIn(0f, 1f) else (dt * 10f).coerceIn(0f, 1f)
+        currentCamDist += (desiredCamDist - currentCamDist) * distLerp
+        val shakeX = if (cameraShakeIntensity > 0.005f) sin(cameraShakeTime * 1.7f) * cameraShakeIntensity * 0.22f else 0f
+        val shakeY = if (cameraShakeIntensity > 0.005f) cos(cameraShakeTime * 2.3f) * cameraShakeIntensity * 0.18f else 0f
+        val desiredCam = anchor + backDir * currentCamDist + Vec3(shakeX, shakeY, 0f)
         val lerpT = (dt * 14f).coerceIn(0f, 1f)
         cameraPos = Vec3(
             cameraPos.x + (desiredCam.x - cameraPos.x) * lerpT,
@@ -1959,7 +2099,12 @@ class CombatEngine(
             cameraPos.z + (desiredCam.z - cameraPos.z) * lerpT
         )
         cameraTarget = anchor + lookDir * 22f
-        val targetFov = if (player.aiming) player.weapon.adsFov else if (brPhase == BrPhase.PARACHUTE) 72f else 62f
+        val targetFov = when {
+            player.aiming -> player.weapon.adsFov
+            brPhase == BrPhase.PARACHUTE -> 72f
+            player.sprinting -> 66f
+            else -> 62f
+        }
         cameraFov += (targetFov - cameraFov) * (dt * 11f).coerceIn(0f, 1f)
     }
 
@@ -2091,9 +2236,17 @@ class CombatEngine(
         player.secondaryCooldownSec = 0f
         player.ultimateCooldownSec = 0f
         player.weapon = if (usingPrimarySlot) primaryWeapon else secondaryWeapon
+        primaryAmmoInMag = primaryWeapon.magSize
+        primaryReserveAmmo = primaryWeapon.reserveAmmo
+        secondaryAmmoInMag = secondaryWeapon.magSize
+        secondaryReserveAmmo = secondaryWeapon.reserveAmmo
         player.ammoInMag = player.weapon.magSize
         player.reserveAmmo = player.weapon.reserveAmmo
         player.reloadingSec = 0f
+        recoilPitchAccum = 0f
+        shotBloomDeg = 0f
+        cameraShakeIntensity = 0f
+        currentCamDist = baseCameraDistance
 
         when (mode) {
             GameMode.BATTLE_ROYALE, GameMode.CLASSIC, GameMode.CUSTOM -> {
@@ -2113,7 +2266,7 @@ class CombatEngine(
                     bots.add(
                         FighterEntity(
                             id = "ally_$i",
-                            name = "ALIADO-${i + 1}",
+                            name = allyNames.getOrNull(i)?.takeIf { it.isNotBlank() } ?: "ALIADO-${i + 1}",
                             team = CombatTeam.PLAYER,
                             character = GameCatalog.characters[(i + 2) % GameCatalog.characters.size],
                             weapon = GameCatalog.weapon("volt_smg"),
@@ -2428,7 +2581,9 @@ class CombatEngine(
             elimFeed = elimFeed.map { it.text },
             spectateTargetName = spectateTargetName,
             equippedAttachments = equippedAttachmentIds,
-            damagePopups = projectedPopups
+            damagePopups = projectedPopups,
+            recoilKick = player.recoilKick.coerceIn(0f, 1f),
+            moveSpeedNorm = (kotlin.math.hypot(player.vel.x, player.vel.z) / 10f).coerceIn(0f, 1f)
         )
     }
 

@@ -79,7 +79,9 @@ fun ClansChatScreen(
     onJoinClan: (ClanInfo, (String) -> Unit) -> Unit,
     onLeaveClan: ((String) -> Unit) -> Unit,
     onSendInvite: (String, (String) -> Unit) -> Unit,
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    onAcceptInvite: (MatchInvite, (String) -> Unit) -> Unit = { _, _ -> },
+    onDeclineInvite: (MatchInvite, (String) -> Unit) -> Unit = { _, _ -> }
 ) {
     BackHandler { onBack() }
     var tab by remember { mutableIntStateOf(0) }
@@ -243,9 +245,19 @@ fun ClansChatScreen(
                             items(invites) { inv ->
                                 Row(
                                     modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(PanelGlass).padding(10.dp),
-                                    horizontalArrangement = Arrangement.SpaceBetween
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Text("${inv.fromName} te invita a ${inv.mode} (${inv.teamSize})", color = TextPrimary, fontSize = 11.sp)
+                                    Text(
+                                        "${inv.fromName} te invita a ${inv.mode} (${inv.teamSize})",
+                                        color = TextPrimary,
+                                        fontSize = 11.sp,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        Button(onClick = { onAcceptInvite(inv) { feedback = it } }) { Text("ACEPTAR", fontSize = 9.sp) }
+                                        Button(onClick = { onDeclineInvite(inv) { feedback = it } }) { Text("NO", fontSize = 9.sp) }
+                                    }
                                 }
                             }
                         }

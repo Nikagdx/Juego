@@ -64,11 +64,13 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.example.R
+import com.example.data.model.DuoPartner
 import com.example.data.model.EvolutionCatalog
 import com.example.data.model.FriendEntry
 import com.example.data.model.GameCatalog
 import com.example.data.model.GameEvent
 import com.example.data.model.MatchHistoryRecord
+import com.example.data.model.MatchInvite
 import com.example.data.model.PlayerDirectoryEntry
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.rememberScrollState
@@ -960,7 +962,12 @@ fun FriendsRoadmapScreen(
     onAddFriend: (PlayerDirectoryEntry, (String) -> Unit) -> Unit,
     onAcceptFriend: (String) -> Unit,
     onRemoveFriend: (String) -> Unit,
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    pendingInvites: List<MatchInvite> = emptyList(),
+    duoPartner: DuoPartner? = null,
+    onInviteFriendToDuo: (FriendEntry, (String) -> Unit) -> Unit = { _, _ -> },
+    onAcceptInvite: (MatchInvite, (String) -> Unit) -> Unit = { _, _ -> },
+    onDeclineInvite: (MatchInvite, (String) -> Unit) -> Unit = { _, _ -> }
 ) {
     BackHandler { onBack() }
     var query by remember { mutableStateOf("") }
@@ -992,6 +999,39 @@ fun FriendsRoadmapScreen(
                 modifier = Modifier.weight(1f).border(1.dp, HoloGreen, CutCornerShape(topStart = 12.dp, bottomEnd = 12.dp))
             ) {
                 LazyColumn(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (pendingInvites.isNotEmpty()) {
+                        item {
+                            Text("INVITACIONES A DÚO (${pendingInvites.size})", style = MaterialTheme.typography.labelLarge, color = WarmGold)
+                        }
+                        items(pendingInvites, key = { it.id.ifBlank { it.fromUid } }) { inv ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .background(VoidBlack.copy(alpha = 0.72f), RoundedCornerShape(8.dp))
+                                    .border(1.dp, WarmGold.copy(alpha = 0.75f), RoundedCornerShape(8.dp))
+                                    .padding(8.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(inv.fromName, color = TextPrimary, fontWeight = FontWeight.Bold)
+                                    Text("${inv.mode} · ${inv.teamSize}", color = WarmGold, style = MaterialTheme.typography.labelSmall)
+                                }
+                                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Button(
+                                        onClick = { onAcceptInvite(inv) { msg -> feedback = msg } },
+                                        colors = ButtonDefaults.buttonColors(containerColor = HoloGreen, contentColor = VoidBlack),
+                                        modifier = Modifier.minimumInteractiveComponentSize()
+                                    ) { Text("ACEPTAR") }
+                                    Button(
+                                        onClick = { onDeclineInvite(inv) { msg -> feedback = msg } },
+                                        colors = ButtonDefaults.buttonColors(containerColor = NeonMagenta, contentColor = Color.White),
+                                        modifier = Modifier.minimumInteractiveComponentSize()
+                                    ) { Text("NO") }
+                                }
+                            }
+                        }
+                    }
                     item {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             Icon(Icons.Default.Groups, contentDescription = null, tint = HoloGreen)
@@ -1002,6 +1042,7 @@ fun FriendsRoadmapScreen(
                         item { Text("Aún no tienes amigos agregados. Busca jugadores a la derecha.", color = TextSecondary, style = MaterialTheme.typography.bodySmall) }
                     } else {
                         items(friends, key = { it.friendUid }) { f ->
+                            val isPartner = duoPartner?.uid == f.friendUid
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -1010,7 +1051,11 @@ fun FriendsRoadmapScreen(
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier.weight(1f)
+                                ) {
                                     Box(
                                         modifier = Modifier
                                             .size(10.dp)
@@ -1019,13 +1064,25 @@ fun FriendsRoadmapScreen(
                                     )
                                     Column {
                                         Text(f.displayName, color = TextPrimary, fontWeight = FontWeight.Bold)
-                                        Text("${f.playerCode} · ${if (f.status == "PENDING") "Solicitud pendiente" else "Conectado"}", color = TextSecondary, style = MaterialTheme.typography.labelSmall)
+                                        Text(
+                                            "${f.playerCode} · ${when { isPartner -> "En tu equipo Dúo"; f.status == "PENDING" -> "Solicitud pendiente"; else -> "Conectado" }}",
+                                            color = if (isPartner) HoloGreen else TextSecondary,
+                                            style = MaterialTheme.typography.labelSmall
+                                        )
                                     }
                                 }
-                                Row {
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                                     if (f.status == "PENDING") {
                                         IconButton(onClick = { onAcceptFriend(f.friendUid) }) {
                                             Icon(Icons.Default.Check, contentDescription = "Aceptar", tint = HoloGreen)
+                                        }
+                                    } else if (!isPartner) {
+                                        Button(
+                                            onClick = { onInviteFriendToDuo(f) { msg -> feedback = msg } },
+                                            colors = ButtonDefaults.buttonColors(containerColor = NeonCyan, contentColor = VoidBlack),
+                                            modifier = Modifier.minimumInteractiveComponentSize().testTag("friends_invite_duo_${f.friendUid}")
+                                        ) {
+                                            Text("DÚO")
                                         }
                                     }
                                     IconButton(onClick = { onRemoveFriend(f.friendUid) }) {

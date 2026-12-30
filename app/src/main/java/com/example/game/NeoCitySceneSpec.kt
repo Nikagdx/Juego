@@ -32,7 +32,8 @@ internal data class CitySphere(
     val y: Float,
     val z: Float,
     val radius: Float,
-    val color: Long
+    val color: Long,
+    val unlit: Boolean = true
 )
 
 internal class NeoCityGeometry(

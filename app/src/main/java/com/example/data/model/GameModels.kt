@@ -711,7 +711,7 @@ object GameCatalog {
     fun glider(id: String): GliderDef = gliders.firstOrNull { it.id == id } ?: gliders.first()
 
     const val DEFAULT_SKIN_ID: String = "kael_ronin"
-    val VALID_SKIN_IDS: Set<String> = setOf("kael_ronin", "nova_valkyrie", "lyra_archmage", "shade_demon", "moonlit_butterfly")
+    val VALID_SKIN_IDS: Set<String> = setOf("kael_ronin", "nova_valkyrie", "lyra_archmage", "shade_demon")
 
     fun normalizeSkinId(id: String?): String =
         id?.takeIf { it in VALID_SKIN_IDS } ?: DEFAULT_SKIN_ID
@@ -743,14 +743,6 @@ object GameCatalog {
             "Dama demonio 3D con cuernos carmesí, vestido gótico y capa oscura.",
             accessoryTag = "CF_LILITHX", hairColor = 0xFF3B1554, visorColor = 0xFFFF2A55,
             auraColor = 0xFFFF2A55, energyWings = true, detailTag = "Modelo 3D GLB · Tienda y Pase"
-        ),
-        SkinDef(
-            "moonlit_butterfly", "Mariposa Boreal", SkinRarity.MYTHIC,
-            0xFFEAF4FF, 0xFF253D73, 0xFF8DEBFF,
-            "Skin celestial inspirada en una guardiana de mariposas: cabello plateado, atuendo blanco y azul, destellos de cristal y aura boreal.",
-            accessoryTag = "CF_MOONLIT", hairColor = 0xFFDCEBFF, visorColor = 0xFF8DEBFF,
-            auraColor = 0xFF7DCBFF, energyWings = true, longCoat = true,
-            scarfColor = 0xFFB9D9FF, detailTag = "Skin especial · Mariposa Boreal"
         )
     )
 
@@ -919,14 +911,13 @@ data class WeaponDef(
 )
 
 enum class MapId(val label: String, val subtitle: String, val isBattleRoyaleMap: Boolean = true) {
-    NEON_CITY("Neo City", "Rascacielos con neón, lluvia, puentes y torres.", true),
-    BLACK_FACTORY("Distrito Industrial", "Complejo fabril, contenedores, pasarelas y almacenes.", true),
-    CYBER_PORT("Puerto Cyber", "Muelles, grúas, bodegas y barcos de carga.", true),
-    DESERT("Desierto Abandonado", "Ruinas solares, torre de radio y cañones tácticos.", true),
-    NEON_FOREST("Bosque Neon", "Pinos bioluminiscentes, búnker, puente y atalaya.", true),
-    MILITARY_BASE("Base Militar", "Hangares, perímetro blindado, radar y búnkers.", true),
-    BERMUDA("Isla Bermuda", "Isla tropical con pueblos, puerto, observatorio, carreteras y playas.", true),
-    CYBER_ARENA("Cyber Arena", "Arena simétrica competitiva para duelos 1v1 y 2v2.", false)
+    NEON_CITY("Isla Bermuda", "Isla tropical con Peak, Ciudad, Puerto, Playa y Puentes.", true),
+    BLACK_FACTORY("Isla Bermuda", "Isla tropical con Peak, Ciudad, Puerto, Playa y Puentes.", true),
+    CYBER_PORT("Isla Bermuda", "Isla tropical con Peak, Ciudad, Puerto, Playa y Puentes.", true),
+    DESERT("Isla Bermuda", "Isla tropical con Peak, Ciudad, Puerto, Playa y Puentes.", true),
+    NEON_FOREST("Isla Bermuda", "Isla tropical con Peak, Ciudad, Puerto, Playa y Puentes.", true),
+    MILITARY_BASE("Isla Bermuda", "Isla tropical con Peak, Ciudad, Puerto, Playa y Puentes.", true),
+    CYBER_ARENA("Isla Bermuda", "Isla tropical con Peak, Ciudad, Puerto, Playa y Puentes.", true)
 }
 
 enum class GameMode(val label: String, val shortLabel: String, val roundsToWin: Int, val isBattleRoyale: Boolean = false) {
