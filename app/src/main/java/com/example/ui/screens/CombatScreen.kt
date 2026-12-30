@@ -525,14 +525,35 @@ fun CombatScreen(
                         contentAlignment = Alignment.Center,
                         modifier = Modifier
                             .minimumInteractiveComponentSize()
-                            .size(46.dp)
+                            .size(56.dp)
                             .clip(CircleShape)
-                            .background(if (hud.activeSlide) NeonCyan.copy(alpha = 0.4f) else PanelGlass)
-                            .border(1.5.dp, NeonCyan.copy(alpha = 0.8f), CircleShape)
+                            .background(
+                                Brush.radialGradient(
+                                    listOf(
+                                        if (hud.activeSlide) NeonCyan.copy(alpha = 0.62f) else NeonCyan.copy(alpha = 0.22f),
+                                        VoidBlack.copy(alpha = 0.82f)
+                                    )
+                                )
+                            )
+                            .border(2.dp, if (hud.activeSlide) HoloGreen else NeonCyan, CircleShape)
                             .clickable { engine.slide() }
                             .testTag("slide_button")
                     ) {
-                        Text("DESL.", fontSize = 8.sp, color = NeonCyan, fontWeight = FontWeight.Bold)
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Icon(
+                                Icons.Default.DirectionsRun,
+                                contentDescription = "Deslizar",
+                                tint = if (hud.activeSlide) HoloGreen else NeonCyan,
+                                modifier = Modifier.size(22.dp)
+                            )
+                            Text(
+                                if (hud.activeSlide) "DESLIZANDO" else "DESLIZAR",
+                                fontSize = 7.sp,
+                                color = TextPrimary,
+                                fontWeight = FontWeight.Black,
+                                maxLines = 1
+                            )
+                        }
                     }
                 }
             }
