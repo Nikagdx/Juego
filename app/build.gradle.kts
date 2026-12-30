@@ -55,6 +55,14 @@ android {
       signingConfig = signingConfigs.getByName("debugConfig")
     }
   }
+  // Package native .so libraries without attempting to strip unsupported symbols.
+  // This avoids AGP failures on bundled Android/Filament native libraries.
+  packaging {
+    jniLibs {
+      useLegacyPackaging = true
+    }
+  }
+
   compileOptions {
     sourceCompatibility = JavaVersion.VERSION_11
     targetCompatibility = JavaVersion.VERSION_11
