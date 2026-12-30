@@ -50,6 +50,7 @@ object GlbCharacterResolver {
         GlbHeroModel.NOVA_VALKYRIE.id -> GlbHeroModel.NOVA_VALKYRIE
         GlbHeroModel.LYRA_ARCHMAGE.id -> GlbHeroModel.LYRA_ARCHMAGE
         GlbHeroModel.SHADE_DEMON.id -> GlbHeroModel.SHADE_DEMON
+        "moonlit_butterfly" -> GlbHeroModel.LYRA_ARCHMAGE
         else -> GlbHeroModel.KAEL_RONIN
     }
 
