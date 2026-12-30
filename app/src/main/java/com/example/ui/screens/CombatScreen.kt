@@ -474,7 +474,7 @@ fun CombatScreen(
 
             // --- LEFT CONTROLS: Virtual Joystick + Sprint + Crouch + Slide ---
             val joyScale = controlConfig.joystickScale
-            val joySize = (114f * joyScale).dp
+            val joySize = (126f * joyScale).dp
             Box(
                 modifier = Modifier
                     .align(Alignment.BottomStart)
@@ -501,7 +501,7 @@ fun CombatScreen(
                             icon = Icons.Default.DirectionsRun,
                             active = sprint,
                             accent = HoloGreen,
-                            sizeDp = (46f * joyScale.coerceAtMost(1.12f)).dp,
+                            sizeDp = (49f * joyScale.coerceAtMost(1.12f)).dp,
                             testTag = "sprint_button",
                             onClick = {
                                 sprint = !sprint
@@ -539,8 +539,8 @@ fun CombatScreen(
 
             // --- RIGHT CONTROLS: Abilities (Q/E/ULT), Swap, Reload, Aim, Gloo, Jump, FIRE ---
             val btnScale = controlConfig.buttonsScale
-            val fireSize = (76f * btnScale).dp
-            val secSize = (46f * btnScale).dp
+            val fireSize = (86f * btnScale).dp
+            val secSize = (49f * btnScale).dp
             Column(
                 horizontalAlignment = Alignment.End,
                 verticalArrangement = Arrangement.spacedBy(5.dp),

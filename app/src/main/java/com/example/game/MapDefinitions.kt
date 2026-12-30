@@ -19,14 +19,31 @@ data class MapGeometry(
 )
 
 object MapDefinitions {
-    fun build(mapId: MapId): MapGeometry = when (mapId) {
-        MapId.NEON_CITY -> neonCity()
-        MapId.BLACK_FACTORY -> blackFactory()
-        MapId.CYBER_PORT -> cyberPort()
-        MapId.DESERT -> desert()
-        MapId.NEON_FOREST -> neonForest()
-        MapId.MILITARY_BASE -> militaryBase()
-        MapId.CYBER_ARENA -> cyberArena()
+    // Scale the full world and all gameplay coordinates together.
+    private const val WORLD_SCALE = 1.35f
+
+    fun build(mapId: MapId): MapGeometry {
+        val base = when (mapId) {
+            MapId.NEON_CITY -> neonCity()
+            MapId.BLACK_FACTORY -> blackFactory()
+            MapId.CYBER_PORT -> cyberPort()
+            MapId.DESERT -> desert()
+            MapId.NEON_FOREST -> neonForest()
+            MapId.MILITARY_BASE -> militaryBase()
+            MapId.CYBER_ARENA -> cyberArena()
+        }
+        return base.copy(
+            halfSize = base.halfSize * WORLD_SCALE,
+            blocks = base.blocks.map { b ->
+                b.copy(cx = b.cx * WORLD_SCALE, cy = b.cy * WORLD_SCALE, cz = b.cz * WORLD_SCALE,
+                    hx = b.hx * WORLD_SCALE, hy = b.hy * WORLD_SCALE, hz = b.hz * WORLD_SCALE)
+            },
+            playerSpawns = base.playerSpawns.map { it.copy(x = it.x * WORLD_SCALE, y = it.y * WORLD_SCALE, z = it.z * WORLD_SCALE) },
+            enemySpawns = base.enemySpawns.map { it.copy(x = it.x * WORLD_SCALE, y = it.y * WORLD_SCALE, z = it.z * WORLD_SCALE) },
+            coverNodes = base.coverNodes.map { it.copy(x = it.x * WORLD_SCALE, y = it.y * WORLD_SCALE, z = it.z * WORLD_SCALE) },
+            lootSpawns = base.lootSpawns.map { it.copy(x = it.x * WORLD_SCALE, y = it.y * WORLD_SCALE, z = it.z * WORLD_SCALE) },
+            vehicleSpawns = base.vehicleSpawns.map { it.copy(x = it.x * WORLD_SCALE, y = it.y * WORLD_SCALE, z = it.z * WORLD_SCALE) }
+        )
     }
 
     private fun perimeterWalls(half: Float, height: Float, wallColor: Long, trim: Long): List<AABB> {
