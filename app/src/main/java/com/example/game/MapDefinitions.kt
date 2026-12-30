@@ -30,6 +30,7 @@ object MapDefinitions {
             MapId.DESERT -> desert()
             MapId.NEON_FOREST -> neonForest()
             MapId.MILITARY_BASE -> militaryBase()
+            MapId.BERMUDA -> bermuda()
             MapId.CYBER_ARENA -> cyberArena()
         }
         return base.copy(
@@ -240,6 +241,105 @@ object MapDefinitions {
             coverNodes = listOf(Vec3(-14f, 0f, 2f), Vec3(14f, 0f, 2f), Vec3(-14f, 0f, -8f), Vec3(14f, 0f, -8f)),
             lootSpawns = defaultBrLoot(half),
             vehicleSpawns = listOf(Vec3(-26f, 0f, 16f), Vec3(26f, 0f, 16f))
+        )
+    }
+
+
+    /**
+     * Tropical Battle Royale island: four named combat districts, a coastal road loop,
+     * low-rise compounds, a harbor, an airfield and natural cover. Geometry remains
+     * lightweight AABBs so the map can run on Android devices.
+     */
+    private fun bermuda(): MapGeometry {
+        val half = 62f
+        val grass = 0xFF477B3B
+        val concrete = 0xFF858B88
+        val roofA = 0xFFB85E45
+        val roofB = 0xFF477D9B
+        val trunk = 0xFF76502F
+        val blocks = buildList {
+            // Coastline, beaches and main paved road loop.
+            add(AABB(0f, 0.05f, -59f, 59f, 0.12f, 2.8f, 0xFFE5D3A1))
+            add(AABB(0f, 0.05f, 59f, 59f, 0.12f, 2.8f, 0xFFE5D3A1))
+            add(AABB(-59f, 0.05f, 0f, 2.8f, 0.12f, 59f, 0xFFE5D3A1))
+            add(AABB(59f, 0.05f, 0f, 2.8f, 0.12f, 59f, 0xFFE5D3A1))
+            add(AABB(0f, 0.10f, -38f, 49f, 0.12f, 2.6f, 0xFF343B3D))
+            add(AABB(0f, 0.10f, 38f, 49f, 0.12f, 2.6f, 0xFF343B3D))
+            add(AABB(-38f, 0.10f, 0f, 2.6f, 0.12f, 49f, 0xFF343B3D))
+            add(AABB(38f, 0.10f, 0f, 2.6f, 0.12f, 49f, 0xFF343B3D))
+            // Clockwise central avenue markings.
+            for (z in listOf(-38f, 38f)) for (x in listOf(-28f, -14f, 0f, 14f, 28f)) {
+                add(AABB(x, 0.24f, z, 2.0f, 0.035f, 0.10f, 0xFFFFE7A3))
+            }
+            // Observatory hill and central landmark.
+            add(AABB(0f, 0.55f, 0f, 14f, 0.55f, 12f, 0xFF5D8742))
+            add(AABB(0f, 3.2f, 0f, 2.4f, 3.2f, 2.4f, 0xFFB8C3C6, 0xFFE5E7EB))
+            add(AABB(0f, 7.0f, 0f, 0.28f, 4.4f, 0.28f, 0xFF475569))
+            // Riverside / residential blocks: four compounds with alleys.
+            val houses = listOf(
+                Triple(-28f, -25f, roofA), Triple(-18f, -25f, roofB),
+                Triple(22f, -25f, roofB), Triple(32f, -25f, roofA),
+                Triple(-28f, 24f, roofB), Triple(-18f, 24f, roofA),
+                Triple(22f, 24f, roofA), Triple(32f, 24f, roofB),
+                Triple(-4f, -27f, roofA), Triple(8f, -27f, roofB),
+                Triple(-4f, 27f, roofB), Triple(8f, 27f, roofA)
+            )
+            for ((x, z, roof) in houses) {
+                add(AABB(x, 1.55f, z, 3.8f, 1.55f, 3.1f, 0xFFD7D2C4))
+                add(AABB(x, 3.18f, z, 4.05f, 0.18f, 3.35f, roof))
+                // Small doorway recess and side annex create readable silhouettes.
+                add(AABB(x + 4.4f, 1.0f, z + 1.0f, 1.7f, 1.0f, 1.8f, 0xFFB9B4A8))
+            }
+            // Harbor and container yard, south-east.
+            add(AABB(43f, 0.45f, 44f, 10f, 0.45f, 7f, 0xFF6C7779))
+            for ((x, z, c) in listOf(Triple(35f, 40f, 0xFFB94B3D), Triple(46f, 40f, 0xFF3E7894), Triple(35f, 50f, 0xFFB68A3D), Triple(46f, 50f, 0xFF477D9B))) {
+                add(AABB(x, 1.35f, z, 4.8f, 1.35f, 2.1f, c))
+            }
+            // Airfield and hangars, north-west.
+            add(AABB(-43f, 0.12f, -43f, 12f, 0.10f, 8f, 0xFF565D60))
+            add(AABB(-47f, 2.1f, -50f, 5.5f, 2.1f, 4.5f, 0xFF9CA3A4))
+            add(AABB(-35f, 2.1f, -50f, 5.5f, 2.1f, 4.5f, 0xFF9CA3A4))
+            // Hills and ridgelines to break long sightlines.
+            for ((x, z, h) in listOf(Triple(-48f, 8f, 2.8f), Triple(48f, -8f, 3.4f), Triple(-8f, 48f, 2.6f), Triple(8f, -48f, 2.4f))) {
+                add(AABB(x, h, z, 7.5f, h, 6.0f, 0xFF557C3C))
+            }
+            // Palm-tree trunks and broad low canopies as simple low-cost silhouettes.
+            val palms = listOf(
+                -50f to -30f, -48f to -18f, -50f to 18f, -48f to 32f,
+                50f to -30f, 48f to -18f, 50f to 18f, 48f to 32f,
+                -34f to 48f, -20f to 50f, 18f to 50f, 32f to 48f,
+                -34f to -48f, -20f to -50f, 18f to -50f, 32f to -48f,
+                -12f to -12f, 14f to 12f, -14f to 14f, 12f to -14f
+            )
+            palms.forEachIndexed { i, (x, z) ->
+                add(AABB(x, 1.65f, z, 0.28f, 1.65f, 0.28f, trunk))
+                add(AABB(x, 3.55f, z, 1.45f, 0.34f, 1.45f, if (i % 2 == 0) 0xFF2F8B50 else 0xFF3D9A56))
+            }
+            // Rocks and tactical cover near roads.
+            for ((x, z) in listOf(-12f to -38f, 12f to -38f, -12f to 38f, 12f to 38f, -38f to -12f, 38f to 12f)) {
+                add(AABB(x, 0.65f, z, 1.2f, 0.65f, 1.0f, 0xFF777B72))
+            }
+        }
+        return MapGeometry(
+            id = MapId.BERMUDA, halfSize = half,
+            floorColor = grass, gridColor = 0xFF5D8B47, fogColor = 0xFFB9D7E8,
+            skyTopColor = 0xFF4C9ED8, skyBottomColor = 0xFFC5E3F1, blocks = blocks,
+            playerSpawns = listOf(Vec3(-42f, 0f, -40f), Vec3(-38f, 0f, -40f)),
+            enemySpawns = listOf(Vec3(42f, 0f, 40f), Vec3(38f, 0f, 40f)),
+            coverNodes = listOf(
+                Vec3(-28f, 0f, -25f), Vec3(28f, 0f, -25f), Vec3(-28f, 0f, 24f),
+                Vec3(28f, 0f, 24f), Vec3(0f, 0f, 0f), Vec3(43f, 0f, 44f),
+                Vec3(-43f, 0f, -43f), Vec3(0f, 0f, 38f), Vec3(0f, 0f, -38f)
+            ),
+            lootSpawns = listOf(
+                Vec3(-28f, 0f, -25f), Vec3(-18f, 0f, -25f), Vec3(22f, 0f, -25f),
+                Vec3(32f, 0f, -25f), Vec3(-28f, 0f, 24f), Vec3(-18f, 0f, 24f),
+                Vec3(22f, 0f, 24f), Vec3(32f, 0f, 24f), Vec3(43f, 0f, 44f),
+                Vec3(-43f, 0f, -43f), Vec3(0f, 0f, 0f), Vec3(0f, 0f, 38f),
+                Vec3(0f, 0f, -38f), Vec3(-12f, 0f, -12f), Vec3(12f, 0f, 12f),
+                Vec3(-12f, 0f, 12f), Vec3(12f, 0f, -12f), Vec3(0f, 0f, 18f)
+            ),
+            vehicleSpawns = listOf(Vec3(-42f, 0f, -30f), Vec3(42f, 0f, 30f), Vec3(0f, 0f, 42f))
         )
     }
 
