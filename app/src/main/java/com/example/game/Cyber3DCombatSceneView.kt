@@ -329,6 +329,7 @@ internal fun Cyber3DCombatSceneView(
                 CombatInstancedScene(
                     engine = engine,
                     plan = plan,
+                    playerSkin = effectivePlayerSkin,
                     uris = uris,
                     quality = quality,
                     shadowsEnabled = shadowsEnabled,
@@ -347,6 +348,7 @@ internal fun Cyber3DCombatSceneView(
 private fun CombatInstancedScene(
     engine: CombatEngine,
     plan: CombatInstancePlan,
+    playerSkin: SkinDef,
     uris: Map<GlbHeroModel, String>,
     quality: GraphicsQuality,
     shadowsEnabled: Boolean,
