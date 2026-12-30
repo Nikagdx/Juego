@@ -60,6 +60,14 @@ android {
   packaging {
     jniLibs {
       useLegacyPackaging = true
+      // Keep native debug symbols: AGP cannot strip these bundled third-party .so files.
+      keepDebugSymbols += setOf(
+        "**/libandroidx.graphics.path.so",
+        "**/libdatastore_shared_counter.so",
+        "**/libfilament-jni.so",
+        "**/libfilament-utils-jni.so",
+        "**/libgltfio-jni.so"
+      )
     }
   }
 
