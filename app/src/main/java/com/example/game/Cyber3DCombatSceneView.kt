@@ -604,18 +604,25 @@ private fun CombatInstancedScene(
 
                 // BR transport plane: long fuselage, swept wings, tailplane, cockpit and engine pods.
                 Node(apply = { nodes.dropshipWrap = this; isVisible = false }) {
-                    CubeNode(size = Size(2.5f, 1.55f, 10.8f), position = Position(0f, 0f, 0f), materialInstance = materials.lit(0xFF647482, 0.42f, 0.38f))
-                    CubeNode(size = Size(19.0f, 0.32f, 3.4f), position = Position(0f, -0.05f, 0.1f), materialInstance = materials.lit(0xFF334452, 0.32f, 0.42f))
-                    CubeNode(size = Size(6.8f, 0.24f, 2.0f), position = Position(0f, 0.65f, 4.4f), materialInstance = materials.lit(0xFF475569, 0.3f, 0.4f))
-                    CubeNode(size = Size(0.55f, 2.2f, 2.8f), position = Position(0f, 1.15f, 4.7f), materialInstance = materials.lit(0xFF647482, 0.3f, 0.4f))
-                    CubeNode(size = Size(2.1f, 0.7f, 2.0f), position = Position(0f, 0.72f, -3.8f), materialInstance = materials.unlit(0xFF9EDCF4))
-                    CubeNode(size = Size(0.9f, 0.18f, 2.8f), position = Position(-5.7f, -0.22f, 0.2f), materialInstance = materials.lit(0xFF263746, 0.35f, 0.42f))
-                    CubeNode(size = Size(0.9f, 0.18f, 2.8f), position = Position(5.7f, -0.22f, 0.2f), materialInstance = materials.lit(0xFF263746, 0.35f, 0.42f))
-                    CylinderNode(radius = 0.72f, height = 2.8f, position = Position(-4.7f, -0.35f, -0.1f), materialInstance = materials.lit(0xFF1F2937, 0.4f, 0.45f))
-                    CylinderNode(radius = 0.72f, height = 2.8f, position = Position(4.7f, -0.35f, -0.1f), materialInstance = materials.lit(0xFF1F2937, 0.4f, 0.45f))
-                    SphereNode(radius = 0.34f, position = Position(-4.7f, -0.35f, -1.5f), materialInstance = materials.unlit(0xFFFFB454))
-                    SphereNode(radius = 0.34f, position = Position(4.7f, -0.35f, -1.5f), materialInstance = materials.unlit(0xFFFFB454))
-                    CubeNode(size = Size(0.18f, 0.18f, 1.4f), position = Position(0f, -0.88f, -4.8f), materialInstance = materials.unlit(0xFF00E5FF))
+                    // Rounded-by-overlap transport fuselage and nose.
+                    CubeNode(size = Size(2.75f, 1.65f, 11.8f), position = Position(0f, 0f, 0f), materialInstance = materials.lit(0xFF647482, 0.48f, 0.34f))
+                    CubeNode(size = Size(2.35f, 1.30f, 3.0f), position = Position(0f, 0.05f, -7.0f), materialInstance = materials.lit(0xFF718796, 0.42f, 0.32f))
+                    CubeNode(size = Size(1.7f, 0.85f, 2.4f), position = Position(0f, 0.65f, -8.15f), materialInstance = materials.unlit(0xFF9EDCF4))
+                    // Swept main wings and reinforced wing roots.
+                    CubeNode(size = Size(18.5f, 0.30f, 3.8f), position = Position(0f, -0.12f, 0.45f), rotation = Rotation(y = 5f), materialInstance = materials.lit(0xFF334452, 0.38f, 0.38f))
+                    CubeNode(size = Size(5.2f, 0.34f, 2.8f), position = Position(-5.2f, -0.05f, 1.0f), rotation = Rotation(y = 13f), materialInstance = materials.lit(0xFF526674, 0.36f, 0.4f))
+                    CubeNode(size = Size(5.2f, 0.34f, 2.8f), position = Position(5.2f, -0.05f, 1.0f), rotation = Rotation(y = -13f), materialInstance = materials.lit(0xFF526674, 0.36f, 0.4f))
+                    // Tailplane, vertical stabilizer and rear cargo ramp.
+                    CubeNode(size = Size(7.2f, 0.22f, 2.0f), position = Position(0f, 0.55f, 4.9f), materialInstance = materials.lit(0xFF475569, 0.34f, 0.38f))
+                    CubeNode(size = Size(0.62f, 2.55f, 3.0f), position = Position(0f, 1.35f, 5.1f), materialInstance = materials.lit(0xFF647482, 0.38f, 0.36f))
+                    CubeNode(size = Size(2.0f, 0.24f, 2.4f), position = Position(0f, -0.88f, 5.7f), materialInstance = materials.lit(0xFF263746, 0.28f, 0.48f))
+                    // Four engine pods with bright intake rings.
+                    for (x in listOf(-5.2f, -3.8f, 3.8f, 5.2f)) {
+                        CylinderNode(radius = 0.48f, height = 3.1f, position = Position(x, -0.42f, 0.05f), materialInstance = materials.lit(0xFF263746, 0.42f, 0.36f))
+                        SphereNode(radius = 0.22f, position = Position(x, -0.42f, -1.55f), materialInstance = materials.unlit(0xFFFFB454))
+                    }
+                    CubeNode(size = Size(0.16f, 0.16f, 1.6f), position = Position(-8.2f, -0.02f, 0.25f), materialInstance = materials.unlit(0xFFFF3B55))
+                    CubeNode(size = Size(0.16f, 0.16f, 1.6f), position = Position(8.2f, -0.02f, 0.25f), materialInstance = materials.unlit(0xFF00E5FF))
                 }
 
                 // BR Safe zone ring
@@ -642,14 +649,18 @@ private fun CombatInstancedScene(
                         )
                         // Segmented arched canopy and suspension lines make the glider read as a parachute.
                         Node(apply = { nodes.playerWing = this; isVisible = false }) {
-                            CubeNode(size = Size(1.05f, 0.20f, 1.55f), position = Position(-1.65f, 2.72f, 0f), rotation = Rotation(z = -10f), materialInstance = materials.lit(glider.primaryColor, 0.25f, 0.42f))
-                            CubeNode(size = Size(1.05f, 0.24f, 1.75f), position = Position(-0.55f, 2.92f, 0f), rotation = Rotation(z = -4f), materialInstance = materials.lit(glider.primaryColor, 0.25f, 0.42f))
-                            CubeNode(size = Size(1.05f, 0.26f, 1.85f), position = Position(0.55f, 2.92f, 0f), rotation = Rotation(z = 4f), materialInstance = materials.lit(glider.primaryColor, 0.25f, 0.42f))
-                            CubeNode(size = Size(1.05f, 0.20f, 1.55f), position = Position(1.65f, 2.72f, 0f), rotation = Rotation(z = 10f), materialInstance = materials.lit(glider.primaryColor, 0.25f, 0.42f))
-                            CubeNode(size = Size(0.055f, 1.65f, 0.055f), position = Position(-1.55f, 1.82f, 0.05f), materialInstance = materials.unlit(glider.trimColor))
-                            CubeNode(size = Size(0.055f, 1.65f, 0.055f), position = Position(-0.55f, 1.88f, 0.05f), materialInstance = materials.unlit(glider.trimColor))
-                            CubeNode(size = Size(0.055f, 1.65f, 0.055f), position = Position(0.55f, 1.88f, 0.05f), materialInstance = materials.unlit(glider.trimColor))
-                            CubeNode(size = Size(0.055f, 1.65f, 0.055f), position = Position(1.55f, 1.82f, 0.05f), materialInstance = materials.unlit(glider.trimColor))
+                            // Six cloth panels form a visibly curved canopy instead of a flat bar.
+                            CubeNode(size = Size(0.92f, 0.22f, 1.55f), position = Position(-2.15f, 2.50f, 0f), rotation = Rotation(z = -17f), materialInstance = materials.lit(glider.primaryColor, 0.30f, 0.40f))
+                            CubeNode(size = Size(0.98f, 0.25f, 1.75f), position = Position(-1.30f, 2.82f, 0f), rotation = Rotation(z = -11f), materialInstance = materials.lit(glider.primaryColor, 0.30f, 0.40f))
+                            CubeNode(size = Size(1.02f, 0.27f, 1.85f), position = Position(-0.42f, 2.98f, 0f), rotation = Rotation(z = -4f), materialInstance = materials.lit(glider.primaryColor, 0.30f, 0.40f))
+                            CubeNode(size = Size(1.02f, 0.27f, 1.85f), position = Position(0.42f, 2.98f, 0f), rotation = Rotation(z = 4f), materialInstance = materials.lit(glider.primaryColor, 0.30f, 0.40f))
+                            CubeNode(size = Size(0.98f, 0.25f, 1.75f), position = Position(1.30f, 2.82f, 0f), rotation = Rotation(z = 11f), materialInstance = materials.lit(glider.primaryColor, 0.30f, 0.40f))
+                            CubeNode(size = Size(0.92f, 0.22f, 1.55f), position = Position(2.15f, 2.50f, 0f), rotation = Rotation(z = 17f), materialInstance = materials.lit(glider.primaryColor, 0.30f, 0.40f))
+                            // Reinforced leading edge and suspension cords.
+                            CubeNode(size = Size(3.7f, 0.07f, 0.08f), position = Position(0f, 2.74f, -0.78f), materialInstance = materials.unlit(glider.trimColor))
+                            for (x in listOf(-1.95f, -1.15f, -0.38f, 0.38f, 1.15f, 1.95f)) {
+                                CubeNode(size = Size(0.045f, 1.70f, 0.045f), position = Position(x * 0.72f, 1.82f, 0.05f), materialInstance = materials.unlit(glider.trimColor))
+                            }
                         }
                     }
                 }
@@ -893,12 +904,14 @@ private fun syncDynamicCombatNodes(
         nodes.playerWing?.let { canopy ->
             canopy.isVisible = true
             canopy.scale = Scale(deploy, deploy, deploy)
+            canopy.rotation = Rotation(z = sin(totalTime * 3.8f) * (1.8f * deploy), y = sin(totalTime * 1.7f) * 2.2f)
         }
     } else {
         nodes.parachuteDeploySec = 0f
         nodes.playerWing?.let {
             it.isVisible = false
             it.scale = Scale(1f)
+            it.rotation = Rotation()
         }
     }
 

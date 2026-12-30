@@ -20,7 +20,7 @@ data class MapGeometry(
 
 object MapDefinitions {
     // Scale the full world and all gameplay coordinates together.
-    private const val WORLD_SCALE = 1.65f
+    private const val WORLD_SCALE = 1.82f
 
     fun build(mapId: MapId): MapGeometry {
         val base = when (mapId) {
@@ -33,7 +33,22 @@ object MapDefinitions {
             MapId.BERMUDA -> bermuda()
             MapId.CYBER_ARENA -> cyberArena()
         }
+        val palette = when (mapId) {
+            MapId.NEON_CITY -> intArrayOf(0xFF34465A.toInt(), 0xFF617C91.toInt(), 0xFF718BA0.toInt(), 0xFF1B3655.toInt(), 0xFF8EAEC2.toInt())
+            MapId.BLACK_FACTORY -> intArrayOf(0xFF41494E.toInt(), 0xFF6C777B.toInt(), 0xFF657078.toInt(), 0xFF25323B.toInt(), 0xFF78878C.toInt())
+            MapId.CYBER_PORT -> intArrayOf(0xFF34515B.toInt(), 0xFF5B8994.toInt(), 0xFF6B9AA9.toInt(), 0xFF1C536F.toInt(), 0xFF8DB9C5.toInt())
+            MapId.DESERT -> intArrayOf(0xFFB79A68.toInt(), 0xFFD0B77F.toInt(), 0xFFE6C58D.toInt(), 0xFFB77D4E.toInt(), 0xFFE8C18A.toInt())
+            MapId.NEON_FOREST -> intArrayOf(0xFF315B3C.toInt(), 0xFF5F9460.toInt(), 0xFF8DB68A.toInt(), 0xFF234B55.toInt(), 0xFF9FC7A0.toInt())
+            MapId.MILITARY_BASE -> intArrayOf(0xFF59636A.toInt(), 0xFF8A969A.toInt(), 0xFF9AA7AE.toInt(), 0xFF3C596B.toInt(), 0xFFB2C5C9.toInt())
+            MapId.BERMUDA -> intArrayOf(0xFF477B3B.toInt(), 0xFF6B9B53.toInt(), 0xFFB9D7E8.toInt(), 0xFF4C9ED8.toInt(), 0xFFC5E3F1.toInt())
+            MapId.CYBER_ARENA -> intArrayOf(0xFF52616B.toInt(), 0xFF83949B.toInt(), 0xFF91A6B3.toInt(), 0xFF35566B.toInt(), 0xFFB0C8D1.toInt())
+        }
         return base.copy(
+            floorColor = palette[0].toLong() and 0xFFFFFFFFL,
+            gridColor = palette[1].toLong() and 0xFFFFFFFFL,
+            fogColor = palette[2].toLong() and 0xFFFFFFFFL,
+            skyTopColor = palette[3].toLong() and 0xFFFFFFFFL,
+            skyBottomColor = palette[4].toLong() and 0xFFFFFFFFL,
             halfSize = base.halfSize * WORLD_SCALE,
             blocks = base.blocks.map { b ->
                 b.copy(cx = b.cx * WORLD_SCALE, cy = b.cy * WORLD_SCALE, cz = b.cz * WORLD_SCALE,

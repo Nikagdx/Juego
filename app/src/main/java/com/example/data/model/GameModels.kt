@@ -711,7 +711,7 @@ object GameCatalog {
     fun glider(id: String): GliderDef = gliders.firstOrNull { it.id == id } ?: gliders.first()
 
     const val DEFAULT_SKIN_ID: String = "kael_ronin"
-    val VALID_SKIN_IDS: Set<String> = setOf("kael_ronin", "nova_valkyrie", "lyra_archmage", "shade_demon")
+    val VALID_SKIN_IDS: Set<String> = setOf("kael_ronin", "nova_valkyrie", "lyra_archmage", "shade_demon", "moonlit_butterfly")
 
     fun normalizeSkinId(id: String?): String =
         id?.takeIf { it in VALID_SKIN_IDS } ?: DEFAULT_SKIN_ID
@@ -743,6 +743,14 @@ object GameCatalog {
             "Dama demonio 3D con cuernos carmesí, vestido gótico y capa oscura.",
             accessoryTag = "CF_LILITHX", hairColor = 0xFF3B1554, visorColor = 0xFFFF2A55,
             auraColor = 0xFFFF2A55, energyWings = true, detailTag = "Modelo 3D GLB · Tienda y Pase"
+        ),
+        SkinDef(
+            "moonlit_butterfly", "Mariposa Boreal", SkinRarity.MYTHIC,
+            0xFFEAF4FF, 0xFF253D73, 0xFF8DEBFF,
+            "Skin celestial inspirada en una guardiana de mariposas: cabello plateado, atuendo blanco y azul, destellos de cristal y aura boreal.",
+            accessoryTag = "CF_MOONLIT", hairColor = 0xFFDCEBFF, visorColor = 0xFF8DEBFF,
+            auraColor = 0xFF7DCBFF, energyWings = true, longCoat = true,
+            scarfColor = 0xFFB9D9FF, detailTag = "Skin especial · Mariposa Boreal"
         )
     )
 

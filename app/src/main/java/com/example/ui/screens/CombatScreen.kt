@@ -530,12 +530,12 @@ fun CombatScreen(
                             .background(
                                 Brush.radialGradient(
                                     listOf(
-                                        if (hud.activeSlide) NeonCyan.copy(alpha = 0.62f) else NeonCyan.copy(alpha = 0.22f),
-                                        VoidBlack.copy(alpha = 0.82f)
+                                        if (hud.activeSlide) Color(0xFF5B8D91).copy(alpha = 0.78f) else Color(0xFF46515C).copy(alpha = 0.70f),
+                                        Color(0xD90B111B)
                                     )
                                 )
                             )
-                            .border(2.dp, if (hud.activeSlide) HoloGreen else NeonCyan, CircleShape)
+                            .border(2.dp, if (hud.activeSlide) Color(0xFFFFD36A) else Color(0xFFB8C5CF), CircleShape)
                             .clickable { engine.slide() }
                             .testTag("slide_button")
                     ) {
@@ -543,13 +543,13 @@ fun CombatScreen(
                             Icon(
                                 Icons.Default.DirectionsRun,
                                 contentDescription = "Deslizar",
-                                tint = if (hud.activeSlide) HoloGreen else NeonCyan,
+                                tint = if (hud.activeSlide) Color(0xFFFFD36A) else Color(0xFFEAF2F7),
                                 modifier = Modifier.size(22.dp)
                             )
                             Text(
                                 if (hud.activeSlide) "DESLIZANDO" else "DESLIZAR",
                                 fontSize = 7.sp,
-                                color = TextPrimary,
+                                color = Color(0xFFEAF2F7),
                                 fontWeight = FontWeight.Black,
                                 maxLines = 1
                             )
@@ -676,12 +676,12 @@ fun CombatScreen(
                             .background(
                                 Brush.radialGradient(
                                     listOf(
-                                        if (firing) NeonMagenta else NeonMagenta.copy(alpha = 0.48f),
+                                        if (firing) Color(0xFFFFC94A) else Color(0xFFB88B36).copy(alpha = 0.55f),
                                         VoidBlack.copy(alpha = 0.75f)
                                     )
                                 )
                             )
-                            .border(2.5.dp, NeonMagenta, CircleShape)
+                            .border(2.5.dp, Color(0xFFFFC94A), CircleShape)
                             .pointerInput(Unit) {
                                 awaitEachGesture {
                                     awaitFirstDown(requireUnconsumed = false)
@@ -696,7 +696,7 @@ fun CombatScreen(
                             }
                             .testTag("fire_button")
                     ) {
-                        Icon(Icons.Default.GpsFixed, contentDescription = "Disparar", tint = TextPrimary, modifier = Modifier.size(32.dp))
+                        Icon(Icons.Default.GpsFixed, contentDescription = "Disparar", tint = Color(0xFFF7F4EC), modifier = Modifier.size(32.dp))
                     }
                 }
             }
