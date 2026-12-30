@@ -3,6 +3,6 @@
     <item
         android:width="66dp"
         android:height="66dp"
-        android:drawable="@drawable/user_app_icon"
+        android:drawable="@drawable/cyberclub_app_icon_1798649688161"
         android:gravity="center" />
 </layer-list>
