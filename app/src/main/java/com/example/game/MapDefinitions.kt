@@ -20,7 +20,7 @@ data class MapGeometry(
 
 object MapDefinitions {
     // Scale the full world and all gameplay coordinates together.
-    private const val WORLD_SCALE = 1.35f
+    private const val WORLD_SCALE = 1.65f
 
     fun build(mapId: MapId): MapGeometry {
         val base = when (mapId) {
