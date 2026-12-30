@@ -204,6 +204,7 @@ private class CombatDynamicNodes {
     var playerModelNode: RawModelNode? = null
     val playerAnim = ActorAnimState()
     var playerWing: RawNode? = null
+    var parachuteDeploySec: Float = 0f
     val botWraps = HashMap<String, RawNode>()
     val botModelNodes = HashMap<String, RawModelNode>()
     val botAnims = HashMap<String, ActorAnimState>()
@@ -886,7 +887,20 @@ private fun syncDynamicCombatNodes(
             updateModelAnimation(nodes.playerModelNode, nodes.playerAnim, resolveFighterAnim(p, nodes.playerAnim.current == GlbAnim.SLIDE), dt)
         }
     }
-    nodes.playerWing?.isVisible = p.alive && engine.brPhase == BrPhase.PARACHUTE
+    if (engine.brPhase == BrPhase.PARACHUTE && p.alive) {
+        nodes.parachuteDeploySec = (nodes.parachuteDeploySec + dt).coerceAtMost(0.72f)
+        val deploy = (nodes.parachuteDeploySec / 0.72f).coerceIn(0.04f, 1f)
+        nodes.playerWing?.let { canopy ->
+            canopy.isVisible = true
+            canopy.scale = Scale(deploy, deploy, deploy)
+        }
+    } else {
+        nodes.parachuteDeploySec = 0f
+        nodes.playerWing?.let {
+            it.isVisible = false
+            it.scale = Scale(1f)
+        }
+    }
 
     // Bots (skip animating distant or off-camera alive bots; dead bots finish death pose once and freeze)
     for (b in engine.bots) {
