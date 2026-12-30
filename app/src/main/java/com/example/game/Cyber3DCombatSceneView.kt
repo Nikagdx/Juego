@@ -203,7 +203,7 @@ private class CombatDynamicNodes {
     var playerWrap: RawNode? = null
     var playerModelNode: RawModelNode? = null
     val playerAnim = ActorAnimState()
-    var playerWing: RawCubeNode? = null
+    var playerWing: RawNode? = null
     val botWraps = HashMap<String, RawNode>()
     val botModelNodes = HashMap<String, RawModelNode>()
     val botAnims = HashMap<String, ActorAnimState>()
@@ -563,11 +563,18 @@ private fun CombatInstancedScene(
                         )
                     }
                 } else {
-                    // Arena floor
+                    // Bermuda uses a blue ocean slab beneath a raised tropical island.
+                    if (map.id == MapId.BERMUDA) {
+                        CubeNode(
+                            size = Size(hs * 2f + 70f, 1.1f, hs * 2f + 70f),
+                            position = Position(0f, -1.0f, 0f),
+                            materialInstance = materials.lit(0xFF176B91, metallic = 0.18f, roughness = 0.32f)
+                        )
+                    }
                     CubeNode(
-                        size = Size(hs * 2f + 12f, 0.5f, hs * 2f + 12f),
+                        size = Size(hs * 2f + if (map.id == MapId.BERMUDA) 0f else 12f, 0.5f, hs * 2f + if (map.id == MapId.BERMUDA) 0f else 12f),
                         position = Position(0f, -0.25f, 0f),
-                        materialInstance = materials.lit(map.floorColor, metallic = 0.08f, roughness = 0.72f)
+                        materialInstance = materials.lit(map.floorColor, metallic = 0.08f, roughness = if (map.id == MapId.BERMUDA) 0.88f else 0.72f)
                     )
 
                     // Map blocks & neon trim
@@ -633,8 +640,8 @@ private fun CombatInstancedScene(
                             apply = { nodes.playerModelNode = this }
                         )
                         // Segmented arched canopy and suspension lines make the glider read as a parachute.
-                        Node(apply = { isVisible = false }) {
-                            CubeNode(size = Size(1.05f, 0.20f, 1.55f), position = Position(-1.65f, 2.72f, 0f), rotation = Rotation(z = -10f), materialInstance = materials.lit(glider.primaryColor, 0.25f, 0.42f), apply = { nodes.playerWing = this; isVisible = false })
+                        Node(apply = { nodes.playerWing = this; isVisible = false }) {
+                            CubeNode(size = Size(1.05f, 0.20f, 1.55f), position = Position(-1.65f, 2.72f, 0f), rotation = Rotation(z = -10f), materialInstance = materials.lit(glider.primaryColor, 0.25f, 0.42f))
                             CubeNode(size = Size(1.05f, 0.24f, 1.75f), position = Position(-0.55f, 2.92f, 0f), rotation = Rotation(z = -4f), materialInstance = materials.lit(glider.primaryColor, 0.25f, 0.42f))
                             CubeNode(size = Size(1.05f, 0.26f, 1.85f), position = Position(0.55f, 2.92f, 0f), rotation = Rotation(z = 4f), materialInstance = materials.lit(glider.primaryColor, 0.25f, 0.42f))
                             CubeNode(size = Size(1.05f, 0.20f, 1.55f), position = Position(1.65f, 2.72f, 0f), rotation = Rotation(z = 10f), materialInstance = materials.lit(glider.primaryColor, 0.25f, 0.42f))
@@ -960,6 +967,7 @@ private fun syncDynamicCombatNodes(
         if (show) {
             val sp = engine.dropshipPos
             ds.position = Position(sp.x, sp.y, sp.z)
+            ds.rotation = Rotation(y = -50f)
         }
     }
 
