@@ -917,6 +917,7 @@ enum class MapId(val label: String, val subtitle: String, val isBattleRoyaleMap:
     DESERT("Desierto Abandonado", "Ruinas solares, torre de radio y cañones tácticos.", true),
     NEON_FOREST("Bosque Neon", "Pinos bioluminiscentes, búnker, puente y atalaya.", true),
     MILITARY_BASE("Base Militar", "Hangares, perímetro blindado, radar y búnkers.", true),
+    BERMUDA("Isla Bermuda", "Isla tropical con pueblos, puerto, observatorio, carreteras y playas.", true),
     CYBER_ARENA("Cyber Arena", "Arena simétrica competitiva para duelos 1v1 y 2v2.", false)
 }
 

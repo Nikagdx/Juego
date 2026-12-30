@@ -203,7 +203,8 @@ private class CombatDynamicNodes {
     var playerWrap: RawNode? = null
     var playerModelNode: RawModelNode? = null
     val playerAnim = ActorAnimState()
-    var playerWing: RawCubeNode? = null
+    var playerWing: RawNode? = null
+    var parachuteDeploySec: Float = 0f
     val botWraps = HashMap<String, RawNode>()
     val botModelNodes = HashMap<String, RawModelNode>()
     val botAnims = HashMap<String, ActorAnimState>()
@@ -563,11 +564,18 @@ private fun CombatInstancedScene(
                         )
                     }
                 } else {
-                    // Arena floor
+                    // Bermuda uses a blue ocean slab beneath a raised tropical island.
+                    if (map.id == MapId.BERMUDA) {
+                        CubeNode(
+                            size = Size(hs * 2f + 70f, 1.1f, hs * 2f + 70f),
+                            position = Position(0f, -1.0f, 0f),
+                            materialInstance = materials.lit(0xFF176B91, metallic = 0.18f, roughness = 0.32f)
+                        )
+                    }
                     CubeNode(
-                        size = Size(hs * 2f + 12f, 0.5f, hs * 2f + 12f),
+                        size = Size(hs * 2f + if (map.id == MapId.BERMUDA) 0f else 12f, 0.5f, hs * 2f + if (map.id == MapId.BERMUDA) 0f else 12f),
                         position = Position(0f, -0.25f, 0f),
-                        materialInstance = materials.lit(map.floorColor, metallic = 0.08f, roughness = 0.72f)
+                        materialInstance = materials.lit(map.floorColor, metallic = 0.08f, roughness = if (map.id == MapId.BERMUDA) 0.88f else 0.72f)
                     )
 
                     // Map blocks & neon trim
@@ -594,13 +602,20 @@ private fun CombatInstancedScene(
                     CubeNode(size = Size(2.0f, 0.4f, 2.2f), position = Position(0f, 0.5f, -1.8f), materialInstance = materials.unlit(0xFF00E5FF))
                 }
 
-                // BR Dropship
+                // BR transport plane: long fuselage, swept wings, tailplane, cockpit and engine pods.
                 Node(apply = { nodes.dropshipWrap = this; isVisible = false }) {
-                    CubeNode(size = Size(3.2f, 1.4f, 8.6f), materialInstance = materials.lit(0xFF1E293B, 0.25f, 0.45f))
-                    CubeNode(size = Size(11.5f, 0.25f, 2.2f), position = Position(0f, -0.2f, 0f), materialInstance = materials.lit(0xFF0F172A, 0.25f, 0.5f))
-                    CubeNode(size = Size(2.4f, 0.55f, 2.2f), position = Position(0f, 0.6f, -2.2f), materialInstance = materials.unlit(0xFF00E5FF))
-                    SphereNode(radius = 0.7f, position = Position(-1.3f, -0.2f, 4.4f), materialInstance = materials.unlit(0xFF9D4EDD))
-                    SphereNode(radius = 0.7f, position = Position(1.3f, -0.2f, 4.4f), materialInstance = materials.unlit(0xFF00E5FF))
+                    CubeNode(size = Size(2.5f, 1.55f, 10.8f), position = Position(0f, 0f, 0f), materialInstance = materials.lit(0xFF647482, 0.42f, 0.38f))
+                    CubeNode(size = Size(19.0f, 0.32f, 3.4f), position = Position(0f, -0.05f, 0.1f), materialInstance = materials.lit(0xFF334452, 0.32f, 0.42f))
+                    CubeNode(size = Size(6.8f, 0.24f, 2.0f), position = Position(0f, 0.65f, 4.4f), materialInstance = materials.lit(0xFF475569, 0.3f, 0.4f))
+                    CubeNode(size = Size(0.55f, 2.2f, 2.8f), position = Position(0f, 1.15f, 4.7f), materialInstance = materials.lit(0xFF647482, 0.3f, 0.4f))
+                    CubeNode(size = Size(2.1f, 0.7f, 2.0f), position = Position(0f, 0.72f, -3.8f), materialInstance = materials.unlit(0xFF9EDCF4))
+                    CubeNode(size = Size(0.9f, 0.18f, 2.8f), position = Position(-5.7f, -0.22f, 0.2f), materialInstance = materials.lit(0xFF263746, 0.35f, 0.42f))
+                    CubeNode(size = Size(0.9f, 0.18f, 2.8f), position = Position(5.7f, -0.22f, 0.2f), materialInstance = materials.lit(0xFF263746, 0.35f, 0.42f))
+                    CylinderNode(radius = 0.72f, height = 2.8f, position = Position(-4.7f, -0.35f, -0.1f), materialInstance = materials.lit(0xFF1F2937, 0.4f, 0.45f))
+                    CylinderNode(radius = 0.72f, height = 2.8f, position = Position(4.7f, -0.35f, -0.1f), materialInstance = materials.lit(0xFF1F2937, 0.4f, 0.45f))
+                    SphereNode(radius = 0.34f, position = Position(-4.7f, -0.35f, -1.5f), materialInstance = materials.unlit(0xFFFFB454))
+                    SphereNode(radius = 0.34f, position = Position(4.7f, -0.35f, -1.5f), materialInstance = materials.unlit(0xFFFFB454))
+                    CubeNode(size = Size(0.18f, 0.18f, 1.4f), position = Position(0f, -0.88f, -4.8f), materialInstance = materials.unlit(0xFF00E5FF))
                 }
 
                 // BR Safe zone ring
@@ -625,12 +640,17 @@ private fun CombatInstancedScene(
                             centerOrigin = Position(x = 0f, y = -1f, z = 0f),
                             apply = { nodes.playerModelNode = this }
                         )
-                        CubeNode(
-                            size = Size(3.8f, 0.16f, 1.75f),
-                            position = Position(0f, 2.65f, 0f),
-                            materialInstance = materials.lit(glider.primaryColor, 0.25f, 0.45f),
-                            apply = { nodes.playerWing = this; isVisible = false }
-                        )
+                        // Segmented arched canopy and suspension lines make the glider read as a parachute.
+                        Node(apply = { nodes.playerWing = this; isVisible = false }) {
+                            CubeNode(size = Size(1.05f, 0.20f, 1.55f), position = Position(-1.65f, 2.72f, 0f), rotation = Rotation(z = -10f), materialInstance = materials.lit(glider.primaryColor, 0.25f, 0.42f))
+                            CubeNode(size = Size(1.05f, 0.24f, 1.75f), position = Position(-0.55f, 2.92f, 0f), rotation = Rotation(z = -4f), materialInstance = materials.lit(glider.primaryColor, 0.25f, 0.42f))
+                            CubeNode(size = Size(1.05f, 0.26f, 1.85f), position = Position(0.55f, 2.92f, 0f), rotation = Rotation(z = 4f), materialInstance = materials.lit(glider.primaryColor, 0.25f, 0.42f))
+                            CubeNode(size = Size(1.05f, 0.20f, 1.55f), position = Position(1.65f, 2.72f, 0f), rotation = Rotation(z = 10f), materialInstance = materials.lit(glider.primaryColor, 0.25f, 0.42f))
+                            CubeNode(size = Size(0.055f, 1.65f, 0.055f), position = Position(-1.55f, 1.82f, 0.05f), materialInstance = materials.unlit(glider.trimColor))
+                            CubeNode(size = Size(0.055f, 1.65f, 0.055f), position = Position(-0.55f, 1.88f, 0.05f), materialInstance = materials.unlit(glider.trimColor))
+                            CubeNode(size = Size(0.055f, 1.65f, 0.055f), position = Position(0.55f, 1.88f, 0.05f), materialInstance = materials.unlit(glider.trimColor))
+                            CubeNode(size = Size(0.055f, 1.65f, 0.055f), position = Position(1.55f, 1.82f, 0.05f), materialInstance = materials.unlit(glider.trimColor))
+                        }
                     }
                 }
 
@@ -867,7 +887,20 @@ private fun syncDynamicCombatNodes(
             updateModelAnimation(nodes.playerModelNode, nodes.playerAnim, resolveFighterAnim(p, nodes.playerAnim.current == GlbAnim.SLIDE), dt)
         }
     }
-    nodes.playerWing?.isVisible = p.alive && engine.brPhase == BrPhase.PARACHUTE
+    if (engine.brPhase == BrPhase.PARACHUTE && p.alive) {
+        nodes.parachuteDeploySec = (nodes.parachuteDeploySec + dt).coerceAtMost(0.72f)
+        val deploy = (nodes.parachuteDeploySec / 0.72f).coerceIn(0.04f, 1f)
+        nodes.playerWing?.let { canopy ->
+            canopy.isVisible = true
+            canopy.scale = Scale(deploy, deploy, deploy)
+        }
+    } else {
+        nodes.parachuteDeploySec = 0f
+        nodes.playerWing?.let {
+            it.isVisible = false
+            it.scale = Scale(1f)
+        }
+    }
 
     // Bots (skip animating distant or off-camera alive bots; dead bots finish death pose once and freeze)
     for (b in engine.bots) {
@@ -948,6 +981,7 @@ private fun syncDynamicCombatNodes(
         if (show) {
             val sp = engine.dropshipPos
             ds.position = Position(sp.x, sp.y, sp.z)
+            ds.rotation = Rotation(y = -50f)
         }
     }
 
