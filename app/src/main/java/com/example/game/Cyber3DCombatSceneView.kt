@@ -650,7 +650,7 @@ private fun CombatInstancedScene(
                             apply = { nodes.playerModelNode = this }
                         )
                         // Moonlit Butterfly skin: small ice-blue butterfly lights orbit the character as a cosmetic signature.
-                        if (effectivePlayerSkin.id == "moonlit_butterfly") {
+                        if (playerSkin.id == "moonlit_butterfly") {
                             Node {
                                 for (i in 0..3) {
                                     val side = if (i % 2 == 0) -1f else 1f
