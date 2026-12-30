@@ -647,6 +647,27 @@ private fun CombatInstancedScene(
                             centerOrigin = Position(x = 0f, y = -1f, z = 0f),
                             apply = { nodes.playerModelNode = this }
                         )
+                        // Moonlit Butterfly skin: small ice-blue butterfly lights orbit the character as a cosmetic signature.
+                        if (effectivePlayerSkin.id == "moonlit_butterfly") {
+                            Node {
+                                for (i in 0..3) {
+                                    val side = if (i % 2 == 0) -1f else 1f
+                                    val height = 0.85f + (i / 2) * 0.72f
+                                    CubeNode(
+                                        size = Size(0.22f, 0.10f, 0.06f),
+                                        position = Position(side * (0.58f + i * 0.08f), height, 0.22f),
+                                        rotation = Rotation(z = side * 24f),
+                                        materialInstance = materials.unlit(0xFF8DEBFF)
+                                    )
+                                    CubeNode(
+                                        size = Size(0.22f, 0.10f, 0.06f),
+                                        position = Position(side * (0.78f + i * 0.08f), height + 0.08f, 0.22f),
+                                        rotation = Rotation(z = -side * 24f),
+                                        materialInstance = materials.unlit(0xFFDDEEFF)
+                                    )
+                                }
+                            }
+                        }
                         // Segmented arched canopy and suspension lines make the glider read as a parachute.
                         Node(apply = { nodes.playerWing = this; isVisible = false }) {
                             // Six cloth panels form a visibly curved canopy instead of a flat bar.

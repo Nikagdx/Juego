@@ -760,7 +760,7 @@ private fun VirtualJoystick(
             .size(sizeDp)
             .clip(CircleShape)
             .background(VoidBlack.copy(alpha = 0.42f))
-            .border(1.5.dp, NeonCyan.copy(alpha = 0.5f), CircleShape)
+            .border(1.5.dp, Color(0xFFB7C3CC).copy(alpha = 0.65f), CircleShape)
             .pointerInput(Unit) {
                 awaitEachGesture {
                     awaitFirstDown(requireUnconsumed = false)
@@ -796,8 +796,8 @@ private fun VirtualJoystick(
                 .offset { IntOffset(knobX.roundToInt(), knobY.roundToInt()) }
                 .size(sizeDp * 0.40f)
                 .clip(CircleShape)
-                .background(NeonCyan.copy(alpha = 0.45f))
-                .border(2.dp, NeonCyan, CircleShape)
+                .background(Color(0xFF9EADB8).copy(alpha = 0.48f))
+                .border(2.dp, Color(0xFFE8EEF2), CircleShape)
         )
     }
 }
@@ -818,8 +818,8 @@ private fun TacticalToggleButton(
             .minimumInteractiveComponentSize()
             .size(sizeDp)
             .clip(CircleShape)
-            .background(if (active) accent.copy(alpha = 0.36f) else PanelGlass)
-            .border(1.5.dp, if (active) accent else TextSecondary.copy(alpha = 0.45f), CircleShape)
+            .background(if (active) Color(0xFF6D8290).copy(alpha = 0.62f) else Color(0xCC111923))
+            .border(1.5.dp, if (active) Color(0xFFFFD36A) else Color(0xFFB5C0C9).copy(alpha = 0.65f), CircleShape)
             .clickable(onClick = onClick)
             .testTag(testTag)
     ) {
