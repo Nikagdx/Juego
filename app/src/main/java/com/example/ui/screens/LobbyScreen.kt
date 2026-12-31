@@ -2,7 +2,6 @@ package com.example.ui.screens
 
 import android.graphics.BitmapFactory
 import android.util.Base64
-import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
@@ -108,9 +107,7 @@ import com.example.data.model.AppServerConfig
 import com.example.data.model.BotDifficulty
 import com.example.data.model.BrTeamSize
 import com.example.data.model.CharacterId
-import com.example.data.model.CharacterRosterSlot
 import com.example.data.model.ChatMessage
-import com.example.data.model.CyberRosterCatalog
 import com.example.data.model.DuoPartner
 import com.example.data.model.EvolutionCatalog
 import com.example.data.model.FriendEntry
@@ -121,8 +118,6 @@ import com.example.data.model.GraphicsQuality
 import com.example.data.model.MapId
 import com.example.data.model.MatchInvite
 import com.example.data.model.UserProfile
-import com.example.game.BundledCharacterSkinCatalog
-import com.example.game.CharacterVariantStyles
 import com.example.game.Cyber3DLobbyView
 import com.example.game.Cyber3DPreviewController
 import com.example.game.rememberCyber3DPreviewController
@@ -130,9 +125,6 @@ import com.example.ui.components.CharacterInspectOverlay
 import com.example.ui.components.DuoSquadCard
 import com.example.ui.components.IncomingDuoInviteBanner
 import com.example.ui.components.InspectTab
-import com.example.ui.components.LobbyBundledSkinChipBar
-import com.example.ui.components.LobbyBundledSkinPickerDialog
-import com.example.ui.components.LobbyCharacterPortraitPanel
 import com.example.ui.components.LobbyFriendsDrawer
 import com.example.ui.components.LobbyLeftHeroActions
 import com.example.ui.theme.InterFamily
@@ -256,42 +248,15 @@ fun LobbyScreen(
     var showBattlePassModal by remember { mutableStateOf(false) }
     var showLuckRoyaleModal by remember { mutableStateOf(false) }
     var showFriendsDrawer by remember { mutableStateOf(false) }
-    var showRosterPanel by remember { mutableStateOf(false) }
-    var showSkinPickerModal by remember { mutableStateOf(false) }
-    var inspectSlot by remember { mutableStateOf<CharacterRosterSlot?>(null) }
+    var inspectAgent by remember { mutableStateOf<CyberAgentCardDef?>(null) }
     var inspectInitialTab by remember { mutableStateOf(InspectTab.INFO) }
     var duoFeedback by remember { mutableStateOf<String?>(null) }
     var passModalFeedback by remember { mutableStateOf<String?>(null) }
     val safePass = remember(profile) { resolveBattlePassState(profile) }
-    val lobbyContext = androidx.compose.ui.platform.LocalContext.current
-    val availableBundledSkins = remember(lobbyContext) {
-        BundledCharacterSkinCatalog.loadAvailableFromAssets(lobbyContext)
-    }
-    var selectedBundledSkinFile by remember(lobbyContext, availableBundledSkins) {
-        val saved = BundledCharacterSkinCatalog.getSavedPreviewFile(lobbyContext)
-        mutableStateOf(saved?.takeIf { file -> availableBundledSkins.any { it.fileName == file } })
-    }
-    val rosterPrefs = remember(lobbyContext) {
-        lobbyContext.getSharedPreferences("cyberclub_roster_prefs", android.content.Context.MODE_PRIVATE)
-    }
-    var equippedSlotId by remember {
-        mutableStateOf(
-            rosterPrefs.getString("selected_slot_id", null)
-                ?: CyberRosterCatalog.availableGlbOnly.firstOrNull { it.skinId == selectedSkinId }?.slotId
-                ?: CyberRosterCatalog.availableGlbOnly.first().slotId
-        )
-    }
-    val activeRosterSlot = remember(equippedSlotId, selectedCharacterId, selectedSkinId) {
-        CyberRosterCatalog.allTwenty.firstOrNull { it.slotId == equippedSlotId }
-            ?: CyberRosterCatalog.availableGlbOnly.firstOrNull { it.skinId == selectedSkinId }
-            ?: CyberRosterCatalog.availableGlbOnly.firstOrNull { it.characterId == selectedCharacterId }
-            ?: CyberRosterCatalog.availableGlbOnly.first()
-    }
-    val activeVisualStyle = remember(activeRosterSlot.slotId) {
-        CharacterVariantStyles.forSlot(activeRosterSlot.slotId)
-    }
-    BackHandler(enabled = showSkinPickerModal) {
-        showSkinPickerModal = false
+    val activeAgent = remember(selectedCharacterId, selectedSkinId) {
+        CYBER_AGENT_ROSTER.firstOrNull { it.skinId == selectedSkinId }
+            ?: CYBER_AGENT_ROSTER.firstOrNull { it.characterId == selectedCharacterId }
+            ?: CYBER_AGENT_ROSTER.first()
     }
 
     val avatarBitmap = remember(profile?.avatarBase64) {
@@ -340,8 +305,6 @@ fun LobbyScreen(
                 hidePedestalFloor = false,
                 showCircularPlatform = true,
                 zoom = heroZoom,
-                visualStyle = activeVisualStyle,
-                overrideBundledGlbFileName = selectedBundledSkinFile,
                 lobbyBgResId = R.drawable.img_lobby_station_bg_1798743668793,
                 modifier = Modifier
                     .fillMaxSize()
@@ -381,7 +344,7 @@ fun LobbyScreen(
                 .windowInsetsPadding(WindowInsets.safeDrawing)
                 .padding(top = 6.dp, bottom = 4.dp, end = 8.dp)
         ) {
-            // === IZQUIERDA COMPACTA: Perfil + Pase + Menú lateral + Vestuario/Habilidades/Inspección + Skins ===
+            // === IZQUIERDA COMPACTA: Perfil + Pase + Menú lateral + Vestuario/Habilidades/Inspección ===
             Column(
                 modifier = Modifier
                     .align(Alignment.TopStart)
@@ -507,25 +470,12 @@ fun LobbyScreen(
                     onWardrobe = { onNavigate(AppScreen.CHARACTERS) },
                     onAbilities = {
                         inspectInitialTab = InspectTab.ABILITIES
-                        inspectSlot = activeRosterSlot
+                        inspectAgent = activeAgent
                     },
                     onInspect = {
                         inspectInitialTab = InspectTab.INFO
-                        inspectSlot = activeRosterSlot
+                        inspectAgent = activeAgent
                     }
-                )
-
-                // Selector compacto de skins GLB (13 modelos en assets/models/characters/)
-                LobbyBundledSkinChipBar(
-                    skins = availableBundledSkins,
-                    selectedFileName = selectedBundledSkinFile,
-                    fallbackLabel = activeRosterSlot.displayName,
-                    onSelectFile = { fileName ->
-                        selectedBundledSkinFile = fileName
-                        BundledCharacterSkinCatalog.savePreviewFile(lobbyContext, fileName)
-                        yawOffset = 0f
-                    },
-                    onOpenPicker = { showSkinPickerModal = true }
                 )
             }
 
@@ -721,30 +671,6 @@ fun LobbyScreen(
                     }
                 }
             }
-
-            // === DERECHA CENTRO: Panel retráctil de retratos de los 20 personajes organizados por rareza ===
-            LobbyCharacterPortraitPanel(
-                equippedSkinId = selectedSkinId,
-                equippedSlotId = activeRosterSlot.slotId,
-                expanded = showRosterPanel,
-                onToggleExpanded = { showRosterPanel = !showRosterPanel },
-                onSelectSlot = { slot ->
-                    selectedBundledSkinFile = null
-                    BundledCharacterSkinCatalog.savePreviewFile(lobbyContext, null)
-                    equippedSlotId = slot.slotId
-                    rosterPrefs.edit().putString("selected_slot_id", slot.slotId).apply()
-                    onEquipCharacter(slot.characterId)
-                    onEquipSkin(slot.skinId)
-                    duoFeedback = if (slot.glbAvailable) {
-                        "${slot.displayName} equipado (GLB original)."
-                    } else {
-                        "${slot.displayName} equipado (variante sobre ${slot.baseGlbFileName})."
-                    }
-                },
-                modifier = Modifier
-                    .align(Alignment.CenterEnd)
-                    .padding(bottom = 86.dp)
-            )
 
             // === ABAJO CENTRO: Solo barra discreta de chat y navegación secundaria limpia (personaje totalmente despejado) ===
             Column(
@@ -1142,54 +1068,24 @@ fun LobbyScreen(
         }
 
         // Full 360° pinch-zoom character inspection overlay (Vestuario / Habilidades / Inspección)
-        val currentInspectSlot = inspectSlot
-        if (currentInspectSlot != null) {
+        val currentInspectAgent = inspectAgent
+        if (currentInspectAgent != null) {
             CharacterInspectOverlay(
-                slot = currentInspectSlot,
+                agent = currentInspectAgent,
                 equippedWeaponId = selectedWeaponId,
                 equippedPetId = selectedPetId,
                 equippedGliderId = equippedGliderId,
                 quality = quality,
                 initialTab = inspectInitialTab,
-                isCurrentlyEquipped = currentInspectSlot.slotId == activeRosterSlot.slotId,
-                onEquipSlot = {
-                    selectedBundledSkinFile = null
-                    BundledCharacterSkinCatalog.savePreviewFile(lobbyContext, null)
-                    equippedSlotId = currentInspectSlot.slotId
-                    rosterPrefs.edit().putString("selected_slot_id", currentInspectSlot.slotId).apply()
-                    onEquipCharacter(currentInspectSlot.characterId)
-                    onEquipSkin(currentInspectSlot.skinId)
-                    duoFeedback = if (currentInspectSlot.glbAvailable) {
-                        "${currentInspectSlot.displayName} equipado."
-                    } else {
-                        "${currentInspectSlot.displayName} equipado (base ${currentInspectSlot.baseGlbFileName})."
-                    }
-                    inspectSlot = null
+                isCurrentlyEquipped = currentInspectAgent.skinId == selectedSkinId,
+                onEquipAgent = {
+                    onEquipCharacter(currentInspectAgent.characterId)
+                    onEquipSkin(currentInspectAgent.skinId)
+                    duoFeedback = "${currentInspectAgent.displayName} equipado."
+                    inspectAgent = null
                 },
                 onOpenWardrobe = { onNavigate(AppScreen.CHARACTERS) },
-                onDismiss = { inspectSlot = null }
-            )
-        }
-
-        // Modal selector de las 13 skins GLB disponibles en assets/models/characters/
-        if (showSkinPickerModal) {
-            LobbyBundledSkinPickerDialog(
-                skins = availableBundledSkins,
-                selectedFileName = selectedBundledSkinFile,
-                onSelectFile = { fileName ->
-                    selectedBundledSkinFile = fileName
-                    BundledCharacterSkinCatalog.savePreviewFile(lobbyContext, fileName)
-                    yawOffset = 0f
-                    showSkinPickerModal = false
-                },
-                onResetToEquipped = {
-                    selectedBundledSkinFile = null
-                    BundledCharacterSkinCatalog.savePreviewFile(lobbyContext, null)
-                    yawOffset = 0f
-                    showSkinPickerModal = false
-                },
-                onDismiss = { showSkinPickerModal = false },
-                modifier = Modifier.fillMaxSize()
+                onDismiss = { inspectAgent = null }
             )
         }
     }

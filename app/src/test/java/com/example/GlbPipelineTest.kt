@@ -135,13 +135,16 @@ class GlbPipelineTest {
     }
 
     @Test
-    fun registryContainsExactlyFourVerifiedCc0Models() {
-        assertEquals(4, GlbHeroModel.entries.size)
+    fun registryContainsFourVerifiedCc0AndThreePersonajesModels() {
+        assertEquals(7, GlbHeroModel.entries.size)
         assertEquals(4, GlbAssetRegistry.verifiedSpecs.size)
         GlbAssetRegistry.verifiedSpecs.forEach { spec ->
             assertTrue(spec.expectedJoints >= 100)
             assertTrue(spec.expectedHeightMeters in 1.5f..2.2f)
             assertTrue(spec.license.contains("CC0 1.0"))
         }
+        assertEquals(null, GlbAssetRegistry.specFor(GlbHeroModel.KIRA))
+        assertEquals(null, GlbAssetRegistry.specFor(GlbHeroModel.NOVA))
+        assertEquals(null, GlbAssetRegistry.specFor(GlbHeroModel.KIRA_DEMONIO))
     }
 }

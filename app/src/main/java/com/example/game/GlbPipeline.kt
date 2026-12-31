@@ -49,6 +49,9 @@ object GlbPipelineSpec {
         "death"
     )
 
+    val LOBBY_IDLE_CLIPS: List<String> = listOf("idle_afk", "idle", "afk_bajo")
+    val EXTRA_IDLE_VARIATION_CLIPS: List<String> = listOf("afk_bajo")
+
     val SUPPORTED_EXTENSIONS: Set<String> = setOf(
         "KHR_materials_unlit",
         "KHR_materials_emissive_strength",
@@ -133,8 +136,8 @@ object GlbAssetRegistry {
         )
     )
 
-    fun specFor(model: GlbHeroModel): GlbAssetSpec =
-        verifiedSpecs.first { it.model == model }
+    fun specFor(model: GlbHeroModel): GlbAssetSpec? =
+        verifiedSpecs.firstOrNull { it.model == model }
 
     fun bundledAssetPath(fileName: String): String =
         "models/characters/$fileName"

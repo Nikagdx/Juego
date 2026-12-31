@@ -54,7 +54,7 @@ class KenneyCityMapTest {
         val base = java.io.File("src/main/assets/models")
         val charDir = java.io.File(base, "characters")
         assertTrue("characters dir must exist", charDir.isDirectory)
-        assertEquals(13, charDir.listFiles { f -> f.extension == "glb" }?.size)
+        assertEquals(4, charDir.listFiles { f -> f.extension == "glb" }?.size)
 
         for (kit in KenneyKit.entries) {
             val tex = java.io.File(base, "maps/${kit.folder}/Textures/colormap.png")

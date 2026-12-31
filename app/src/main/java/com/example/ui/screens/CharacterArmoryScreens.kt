@@ -66,11 +66,9 @@ import androidx.compose.material.icons.filled.Remove
 import com.example.R
 import com.example.data.model.AbilityDef
 import com.example.data.model.CharacterId
-import com.example.data.model.CyberRosterCatalog
 import com.example.data.model.EvolutionCatalog
 import com.example.data.model.GameCatalog
 import com.example.data.model.UserProfile
-import com.example.game.CharacterVariantStyles
 import com.example.game.Cyber3DLobbyView
 import com.example.game.Cyber3DWeaponPreview
 import androidx.compose.foundation.Image
@@ -165,6 +163,42 @@ val CYBER_AGENT_ROSTER: List<CyberAgentCardDef> = listOf(
         characterId = CharacterId.LILITHX,
         skinId = "shade_demon",
         defaultUnlocked = true
+    ),
+    CyberAgentCardDef(
+        agentId = "kira",
+        displayName = "Kira",
+        codename = "KIRA_GLB",
+        rarityLabel = "ÉPICO",
+        rarityColorHex = 0xFF38BDF8,
+        roleLabel = "Asalto",
+        description = "Operadora táctica 3D (kira.glb) con animaciones idle_afk, AFK_bajo, walk, run y slide.",
+        characterId = CharacterId.KUROHA,
+        skinId = "kira",
+        defaultUnlocked = true
+    ),
+    CyberAgentCardDef(
+        agentId = "nova",
+        displayName = "Nova",
+        codename = "NOVA_GLB",
+        rarityLabel = "LEGENDARIO",
+        rarityColorHex = 0xFF00E5FF,
+        roleLabel = "Recon",
+        description = "Combatiente ágil 3D (nova.glb) con animaciones idle_afk, walk, run y slide.",
+        characterId = CharacterId.AETHERIS,
+        skinId = "nova",
+        defaultUnlocked = true
+    ),
+    CyberAgentCardDef(
+        agentId = "kira_demonio",
+        displayName = "Kira Demonio",
+        codename = "KIRA_DEMONIO_GLB",
+        rarityLabel = "MÍTICO",
+        rarityColorHex = 0xFFFF2A55,
+        roleLabel = "Sigilo",
+        description = "Forma demoníaca 3D (kira-demonio.glb) con animaciones idle_afk, AFK_bajo, walk, run y slide.",
+        characterId = CharacterId.LILITHX,
+        skinId = "kira_demonio",
+        defaultUnlocked = true
     )
 )
 
@@ -198,19 +232,6 @@ fun CharacterSelectScreen(
             ?: CYBER_AGENT_ROSTER.first().agentId
     }
 
-    val screenCtx = androidx.compose.ui.platform.LocalContext.current
-    val rosterPrefs = remember(screenCtx) {
-        screenCtx.getSharedPreferences("cyberclub_roster_prefs", android.content.Context.MODE_PRIVATE)
-    }
-    var equippedSlotId by remember {
-        mutableStateOf(
-            rosterPrefs.getString("selected_slot_id", null)
-                ?: CyberRosterCatalog.availableGlbOnly.firstOrNull { it.skinId == equippedSkinId }?.slotId
-                ?: CyberRosterCatalog.availableGlbOnly.first().slotId
-        )
-    }
-    var focusedSlotId by remember(equippedSlotId) { mutableStateOf(equippedSlotId) }
-
     var equippedAgentId by remember(initialAgentId) { mutableStateOf(initialAgentId) }
     var focusedAgentId by remember(initialAgentId) { mutableStateOf(initialAgentId) }
     var feedback by remember { mutableStateOf<String?>(null) }
@@ -220,7 +241,6 @@ fun CharacterSelectScreen(
     var yawVelocity by remember { mutableFloatStateOf(0f) }
     var zoom by remember { mutableFloatStateOf(1.15f) }
     var isDraggingModel by remember { mutableStateOf(false) }
-    var showAllTwenty by remember { mutableStateOf(true) }
 
     LaunchedEffect(isDraggingModel) {
         if (isDraggingModel) return@LaunchedEffect
@@ -241,34 +261,23 @@ fun CharacterSelectScreen(
             .getOrElse { listOf(GameCatalog.DEFAULT_SKIN_ID) }
     }
 
-    val focusedSlot = remember(showAllTwenty, focusedSlotId) {
-        if (showAllTwenty) CyberRosterCatalog.allTwenty.firstOrNull { it.slotId == focusedSlotId } else null
-    }
     val focusedAgent = remember(focusedAgentId) {
         CYBER_AGENT_ROSTER.firstOrNull { it.agentId == focusedAgentId } ?: CYBER_AGENT_ROSTER.first()
     }
-    val focusedCharacter = remember(focusedSlot, focusedAgent) {
-        GameCatalog.character(focusedSlot?.characterId ?: focusedAgent.characterId)
+    val focusedCharacter = remember(focusedAgent) {
+        GameCatalog.character(focusedAgent.characterId)
     }
-    val focusedSkin = remember(focusedSlot, focusedAgent) {
-        GameCatalog.skin(focusedSlot?.skinId ?: focusedAgent.skinId)
-    }
-    val focusedVisualStyle = remember(focusedSlot, focusedAgent) {
-        if (focusedSlot != null) CharacterVariantStyles.forSlot(focusedSlot.slotId)
-        else CharacterVariantStyles.forSlot(
-            CyberRosterCatalog.availableGlbOnly.firstOrNull { it.skinId == focusedAgent.skinId }?.slotId
-        )
+    val focusedSkin = remember(focusedAgent) {
+        GameCatalog.skin(focusedAgent.skinId)
     }
     val focusedPet = remember(equippedPetId) { EvolutionCatalog.pet(equippedPetId) }
     val weapon = remember(equippedWeaponId) { GameCatalog.weapon(equippedWeaponId) }
 
-    val isFocusedUnlocked = remember(focusedSlot, focusedAgent, safeOwnedSkins) {
-        if (focusedSlot != null) true
-        else focusedAgent.defaultUnlocked || focusedAgent.skinId in safeOwnedSkins
+    val isFocusedUnlocked = remember(focusedAgent, safeOwnedSkins) {
+        focusedAgent.defaultUnlocked || focusedAgent.skinId in safeOwnedSkins
     }
-    val isFocusedEquipped = remember(focusedSlot, equippedSlotId, focusedAgent, equippedAgentId) {
-        if (focusedSlot != null) focusedSlot.slotId == equippedSlotId
-        else focusedAgent.agentId == equippedAgentId
+    val isFocusedEquipped = remember(focusedAgent, equippedAgentId) {
+        focusedAgent.agentId == equippedAgentId
     }
 
     val heroMastery = remember(focusedCharacter, characterWinsMap) {
@@ -321,7 +330,6 @@ fun CharacterSelectScreen(
                 zoom = zoom,
                 rainEnabled = false,
                 showCircularPlatform = true,
-                visualStyle = focusedVisualStyle,
                 modifier = Modifier
                     .fillMaxSize()
                     .pointerInput(Unit) {
@@ -414,108 +422,13 @@ fun CharacterSelectScreen(
                         .padding(8.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = if (showAllTwenty) "ROSTER (20)" else "GLB REALES (4)",
-                            fontSize = 8.5.sp,
-                            fontWeight = FontWeight.Bold,
-                            letterSpacing = 0.4.sp,
-                            color = TextSecondary
-                        )
-                        Text(
-                            text = if (showAllTwenty) "SOLO 4 GLB" else "VER 20",
-                            fontSize = 7.5.sp,
-                            fontWeight = FontWeight.Black,
-                            color = NeonCyan,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(4.dp))
-                                .background(VoidBlack.copy(alpha = 0.7f))
-                                .border(0.5.dp, NeonCyan.copy(alpha = 0.7f), RoundedCornerShape(4.dp))
-                                .clickable { showAllTwenty = !showAllTwenty }
-                                .padding(horizontal = 5.dp, vertical = 2.dp)
-                                .testTag("characters_toggle_roster_btn")
-                        )
-                    }
-                    if (showAllTwenty) {
-                        LazyVerticalGrid(
-                            columns = GridCells.Fixed(2),
-                            modifier = Modifier.fillMaxWidth().weight(1f),
-                            horizontalArrangement = Arrangement.spacedBy(5.dp),
-                            verticalArrangement = Arrangement.spacedBy(5.dp)
-                        ) {
-                            gridItems(CyberRosterCatalog.sortedByRarity, key = { it.slotId }) { slot ->
-                                val rarityColor = Color(slot.rarity.colorHex)
-                                val isSlotFocused = slot.slotId == focusedSlotId
-                                val isSlotEquipped = slot.slotId == equippedSlotId
-                                Column(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clip(RoundedCornerShape(7.dp))
-                                        .background(if (isSlotFocused) MatteSurfaceSolid else VoidBlack.copy(alpha = 0.6f))
-                                        .border(
-                                            1.dp,
-                                            when {
-                                                isSlotFocused -> AccentPurpleA855
-                                                isSlotEquipped -> HoloGreen
-                                                slot.glbAvailable -> rarityColor
-                                                else -> Color(slot.accentColorHex).copy(alpha = 0.55f)
-                                            },
-                                            RoundedCornerShape(7.dp)
-                                        )
-                                        .clickable {
-                                            focusedSlotId = slot.slotId
-                                            CYBER_AGENT_ROSTER.firstOrNull { it.skinId == slot.skinId }?.let {
-                                                focusedAgentId = it.agentId
-                                            }
-                                        }
-                                        .padding(6.dp)
-                                        .testTag("roster_slot_${slot.slotId}"),
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.spacedBy(3.dp)
-                                ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(28.dp)
-                                            .clip(CircleShape)
-                                            .background(Color(slot.accentColorHex).copy(alpha = 0.25f))
-                                            .border(1.dp, rarityColor, CircleShape),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        if (slot.portraitResName == "cyberclub_app_icon_1798649688161") {
-                                            Image(
-                                                painter = painterResource(id = R.drawable.cyberclub_app_icon_1798649688161),
-                                                contentDescription = slot.displayName,
-                                                contentScale = ContentScale.Crop,
-                                                modifier = Modifier.fillMaxSize().clip(CircleShape)
-                                            )
-                                        } else {
-                                            Text(slot.displayName.take(2).uppercase(), fontSize = 9.sp, fontWeight = FontWeight.Black, color = TextPrimary)
-                                        }
-                                    }
-                                    Text(slot.displayName, fontSize = 8.5.sp, fontWeight = FontWeight.Bold, color = TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    Text(
-                                        when {
-                                            isSlotEquipped -> "EQUIPADO"
-                                            slot.glbAvailable -> "${slot.rarityLabel} · GLB"
-                                            else -> "${slot.rarityLabel} · VAR."
-                                        },
-                                        fontSize = 6.2.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = when {
-                                            isSlotEquipped -> HoloGreen
-                                            slot.glbAvailable -> rarityColor
-                                            else -> NeonCyan
-                                        },
-                                        maxLines = 1
-                                    )
-                                }
-                            }
-                        }
-                    } else {
+                    Text(
+                        text = "PERSONAJES (${CYBER_AGENT_ROSTER.size})",
+                        fontSize = 8.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 0.4.sp,
+                        color = TextSecondary
+                    )
                     LazyVerticalGrid(
                         columns = GridCells.Fixed(2),
                         modifier = Modifier.fillMaxWidth().weight(1f),
@@ -594,7 +507,6 @@ fun CharacterSelectScreen(
                             }
                         }
                     }
-                    }
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -648,42 +560,34 @@ fun CharacterSelectScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                text = focusedSlot?.displayName ?: focusedAgent.displayName,
+                                text = focusedAgent.displayName,
                                 fontSize = 17.sp,
                                 fontWeight = FontWeight.Black,
                                 color = TextPrimary
                             )
                             Text(
-                                text = focusedSlot?.rarityLabel ?: focusedAgent.rarityLabel,
+                                text = focusedAgent.rarityLabel,
                                 fontSize = 8.5.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = Color(focusedSlot?.rarity?.colorHex ?: focusedAgent.rarityColorHex),
+                                color = Color(focusedAgent.rarityColorHex),
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(4.dp))
                                     .background(MatteSurfaceSolid)
-                                    .border(1.dp, Color(focusedSlot?.rarity?.colorHex ?: focusedAgent.rarityColorHex).copy(alpha = 0.7f), RoundedCornerShape(4.dp))
+                                    .border(1.dp, Color(focusedAgent.rarityColorHex).copy(alpha = 0.7f), RoundedCornerShape(4.dp))
                                     .padding(horizontal = 6.dp, vertical = 2.dp)
                             )
                         }
 
                         Text(
-                            text = "${focusedSlot?.roleLabel ?: focusedAgent.roleLabel} · Maestría ${heroMastery.tierLabel} (${heroMastery.wins}/${heroMastery.nextTierWins})",
+                            text = "${focusedAgent.roleLabel} · Maestría ${heroMastery.tierLabel} (${heroMastery.wins}/${heroMastery.nextTierWins})",
                             fontSize = 9.5.sp,
                             color = TextSecondary
                         )
                         Text(
-                            text = focusedSlot?.description ?: focusedAgent.description,
+                            text = focusedAgent.description,
                             fontSize = 10.sp,
                             color = TextPrimary
                         )
-                        if (focusedSlot != null) {
-                            Text(
-                                text = if (focusedSlot.glbAvailable) "GLB original: ${focusedSlot.baseGlbFileName} · 11 clips"
-                                else "Base GLB: ${focusedSlot.baseGlbFileName} (11 clips) · ${focusedSlot.appearanceNote}",
-                                fontSize = 8.2.sp,
-                                color = if (focusedSlot.glbAvailable) HoloGreen else NeonCyan
-                            )
-                        }
 
                         AbilityCard("PRINCIPAL", focusedCharacter.primaryAbility, AccentPurpleA855, Icons.Default.AutoAwesome)
                         AbilityCard("SECUNDARIA", focusedCharacter.secondaryAbility, AccentPurple9333, Icons.Default.Bolt)
@@ -709,22 +613,6 @@ fun CharacterSelectScreen(
                     // Único botón amarillo #facc15: EQUIPAR (actualiza equippedAgentId + dispara único callback onEquipAgent)
                     Button(
                         onClick = {
-                            val activeSlot = focusedSlot
-                            if (activeSlot != null) {
-                                equippedSlotId = activeSlot.slotId
-                                rosterPrefs.edit().putString("selected_slot_id", activeSlot.slotId).apply()
-                                onEquip(activeSlot.characterId)
-                                onEquipSkin(activeSlot.skinId)
-                                CYBER_AGENT_ROSTER.firstOrNull { it.skinId == activeSlot.skinId }?.let {
-                                    equippedAgentId = it.agentId
-                                }
-                                feedback = if (activeSlot.glbAvailable) {
-                                    "${activeSlot.displayName} equipado (GLB original)."
-                                } else {
-                                    "${activeSlot.displayName} equipado (variante sobre ${activeSlot.baseGlbFileName})."
-                                }
-                                return@Button
-                            }
                             if (!isFocusedUnlocked) {
                                 feedback = "${focusedAgent.displayName} está bloqueado."
                                 return@Button

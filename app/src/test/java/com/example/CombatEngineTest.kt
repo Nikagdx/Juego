@@ -306,12 +306,21 @@ class CombatEngineTest {
 
     @Test
     fun v5NewSkinsCatalogShopAndBotVariety() {
-        val expectedIds = listOf("kael_ronin", "nova_valkyrie", "lyra_archmage", "shade_demon")
-        assertEquals("Only the 4 GLB skins must exist in GameCatalog.skins", expectedIds, com.example.data.model.GameCatalog.skins.map { it.id })
+        val expectedIds = listOf(
+            "kael_ronin",
+            "nova_valkyrie",
+            "lyra_archmage",
+            "shade_demon",
+            "kira",
+            "nova",
+            "kira_demonio"
+        )
+        assertEquals("All 7 registered GLB skins must exist in GameCatalog.skins", expectedIds, com.example.data.model.GameCatalog.skins.map { it.id })
         assertEquals("kael_ronin", com.example.data.model.GameCatalog.DEFAULT_SKIN_ID)
         assertEquals("kael_ronin", com.example.data.model.GameCatalog.normalizeSkinId("ice_warrior"))
         assertEquals("kael_ronin", com.example.data.model.GameCatalog.normalizeSkinId("default_cyber"))
         assertEquals("nova_valkyrie", com.example.data.model.GameCatalog.normalizeSkinId("nova_valkyrie"))
+        assertEquals("kira_demonio", com.example.data.model.GameCatalog.normalizeSkinId("kira_demonio"))
         assertEquals(
             listOf("kael_ronin", "shade_demon"),
             com.example.data.model.GameCatalog.normalizeOwnedSkins(listOf("ice_warrior", "shade_demon", "cf_kuroha"))
@@ -332,7 +341,8 @@ class CombatEngineTest {
 
         val br = CombatEngine(GameMode.BATTLE_ROYALE, MapId.NEON_CITY, CharacterId.KAIRO, "cyber_ar")
         val botSkins = br.bots.mapNotNull { it.skinId }.toSet()
-        assertEquals("BR bots should strictly use the 4 GLB skins", expectedIds.toSet(), botSkins)
+        val expectedBotIds = setOf("kael_ronin", "nova_valkyrie", "lyra_archmage", "shade_demon")
+        assertEquals("BR bots should strictly use the 4 bundled GLB skins", expectedBotIds, botSkins)
     }
 
     @Test
@@ -344,12 +354,12 @@ class CombatEngineTest {
         assertEquals(9, com.example.data.model.AchievementCategory.entries.size)
         assertEquals(60, com.example.data.model.GameCatalog.achievements.size)
 
-        // 2. Exclusive 4 GLB skins catalog
-        val glbIds = listOf("kael_ronin", "nova_valkyrie", "lyra_archmage", "shade_demon")
+        // 2. Registered GLB skins catalog
+        val glbIds = listOf("kael_ronin", "nova_valkyrie", "lyra_archmage", "shade_demon", "kira", "nova", "kira_demonio")
         for (id in glbIds) {
             assertEquals(id, com.example.data.model.GameCatalog.skin(id).id)
         }
-        assertEquals(4, com.example.data.model.GameCatalog.skins.size)
+        assertEquals(7, com.example.data.model.GameCatalog.skins.size)
 
         // 3. Pets (4), Titles (10), Frames (6), Tournament rounds (3)
         assertEquals(4, com.example.data.model.EvolutionCatalog.pets.size)
@@ -428,7 +438,7 @@ class CombatEngineTest {
             assertTrue("${id.name} must be flagged isCyberFantasy4", ch.isCyberFantasy4)
         }
 
-        val validGlbSkins = setOf("kael_ronin", "nova_valkyrie", "lyra_archmage", "shade_demon")
+        val validGlbSkins = setOf("kael_ronin", "nova_valkyrie", "lyra_archmage", "shade_demon", "kira", "nova", "kira_demonio")
         assertEquals(validGlbSkins, com.example.data.model.GameCatalog.VALID_SKIN_IDS)
         assertEquals("kael_ronin", com.example.data.model.GameCatalog.skin("cf_kuroha").id)
 

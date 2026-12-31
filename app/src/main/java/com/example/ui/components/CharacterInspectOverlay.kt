@@ -70,12 +70,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
-import com.example.data.model.CharacterRosterSlot
 import com.example.data.model.EvolutionCatalog
 import com.example.data.model.GameCatalog
 import com.example.data.model.GraphicsQuality
 import com.example.data.model.PlayerDirectoryEntry
-import com.example.game.CharacterVariantStyles
 import com.example.game.Cyber3DLobbyView
 import com.example.game.GlbAssetRegistry
 import com.example.game.GlbCharacterResolver
@@ -83,6 +81,7 @@ import com.example.game.GlbHeroModel
 import com.example.game.GlbModelCache
 import com.example.game.GlbPipelineSpec
 import com.example.game.GlbValidationReport
+import com.example.ui.screens.CyberAgentCardDef
 import com.example.ui.theme.AccentPurple9333
 import com.example.ui.theme.AccentPurpleA855
 import com.example.ui.theme.CtaYellowClean
@@ -118,27 +117,27 @@ enum class InspectTab(val label: String) {
  */
 @Composable
 fun CharacterInspectOverlay(
-    slot: CharacterRosterSlot,
+    agent: CyberAgentCardDef,
     equippedWeaponId: String,
     equippedPetId: String,
     equippedGliderId: String,
     quality: GraphicsQuality,
     initialTab: InspectTab = InspectTab.INFO,
     isCurrentlyEquipped: Boolean,
-    onEquipSlot: (() -> Unit)? = null,
+    onEquipAgent: (() -> Unit)? = null,
     onOpenWardrobe: () -> Unit,
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val inPreview = LocalInspectionMode.current
-    val character = remember(slot.characterId) { GameCatalog.character(slot.characterId) }
-    val defaultSkin = remember(slot.skinId) { GameCatalog.skin(slot.skinId) }
+    val character = remember(agent.characterId) { GameCatalog.character(agent.characterId) }
+    val defaultSkin = remember(agent.skinId) { GameCatalog.skin(agent.skinId) }
     val weapon = remember(equippedWeaponId) { GameCatalog.weapon(equippedWeaponId) }
     val pet = remember(equippedPetId) { EvolutionCatalog.pet(equippedPetId) }
     val glider = remember(equippedGliderId) { GameCatalog.glider(equippedGliderId) }
 
-    var overrideTestModel by remember(slot.slotId) { mutableStateOf<GlbHeroModel?>(null) }
+    var overrideTestModel by remember(agent.agentId) { mutableStateOf<GlbHeroModel?>(null) }
     val effectiveSkin = remember(overrideTestModel, defaultSkin) {
         overrideTestModel?.let { GameCatalog.skin(it.id) } ?: defaultSkin
     }
@@ -185,9 +184,6 @@ fun CharacterInspectOverlay(
                 modifier = Modifier.fillMaxSize()
             )
         } else {
-            val activeVisualStyle = remember(overrideTestModel, slot.slotId) {
-                if (overrideTestModel != null) null else CharacterVariantStyles.forSlot(slot.slotId)
-            }
             Cyber3DLobbyView(
                 character = character,
                 skin = effectiveSkin,
@@ -202,7 +198,6 @@ fun CharacterInspectOverlay(
                 requestedClipName = activeClip,
                 onModelReport = { validationReport = it },
                 onAvailableClips = { reportedClips = it },
-                visualStyle = activeVisualStyle,
                 lobbyBgResId = R.drawable.img_lobby_station_bg_1798743668793,
                 modifier = Modifier
                     .fillMaxSize()
@@ -259,23 +254,22 @@ fun CharacterInspectOverlay(
                     modifier = Modifier
                         .clip(RoundedCornerShape(6.dp))
                         .background(MatteSurfaceDark)
-                        .border(1.dp, Color(slot.accentColorHex).copy(alpha = 0.7f), RoundedCornerShape(6.dp))
+                        .border(1.dp, Color(agent.rarityColorHex).copy(alpha = 0.7f), RoundedCornerShape(6.dp))
                         .padding(horizontal = 10.dp, vertical = 5.dp)
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text(slot.displayName.uppercase(), fontSize = 13.sp, fontWeight = FontWeight.Black, color = TextPrimary)
+                        Text(agent.displayName.uppercase(), fontSize = 13.sp, fontWeight = FontWeight.Black, color = TextPrimary)
                         Text(
-                            slot.rarityLabel,
+                            agent.rarityLabel,
                             fontSize = 8.sp,
                             fontWeight = FontWeight.Bold,
-                            color = Color(slot.rarity.colorHex)
+                            color = Color(agent.rarityColorHex)
                         )
                     }
                     Text(
-                        if (slot.glbAvailable) "360° GLB ORIGINAL · ${slot.baseGlbFileName} · 11 clips"
-                        else "360° VARIANTE · Base ${slot.baseGlbFileName} · 11 clips",
+                        "360° GLB · ${activeGlbModel.fileName} · 11 clips",
                         fontSize = 8.sp,
-                        color = if (slot.glbAvailable) HoloGreen else NeonCyan
+                        color = HoloGreen
                     )
                 }
             }
@@ -373,16 +367,9 @@ fun CharacterInspectOverlay(
                 ) {
                     when (activeTab) {
                         InspectTab.INFO -> {
-                            InfoLine("ROL", slot.roleLabel)
-                            InfoLine("NOMBRE CLAVE", slot.codename)
-                            InfoLine(
-                                "MODELO 3D",
-                                if (slot.glbAvailable) "GLB original: ${slot.baseGlbFileName}"
-                                else "Variante sobre ${slot.baseGlbFileName}"
-                            )
-                            if (!slot.glbAvailable && slot.pendingGlbFileName != null) {
-                                InfoLine("GLB PROPIO", "Pendiente (${slot.pendingGlbFileName})")
-                            }
+                            InfoLine("ROL", agent.roleLabel)
+                            InfoLine("NOMBRE CLAVE", agent.codename)
+                            InfoLine("MODELO 3D", activeGlbModel.fileName)
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -393,25 +380,12 @@ fun CharacterInspectOverlay(
                             ) {
                                 Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                                     Text("DESCRIPCIÓN", fontSize = 8.sp, fontWeight = FontWeight.Bold, color = NeonCyan)
-                                    Text(slot.description, fontSize = 9.5.sp, color = TextPrimary)
-                                }
-                            }
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(6.dp))
-                                    .background(MatteSurfaceSolid)
-                                    .border(1.dp, Color(slot.accentColorHex).copy(alpha = 0.4f), RoundedCornerShape(6.dp))
-                                    .padding(8.dp)
-                            ) {
-                                Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                                    Text("DISEÑO VISUAL", fontSize = 8.sp, fontWeight = FontWeight.Bold, color = Color(slot.accentColorHex))
-                                    Text(slot.appearanceNote, fontSize = 9.sp, color = TextSecondary)
+                                    Text(agent.description, fontSize = 9.5.sp, color = TextPrimary)
                                 }
                             }
                         }
                         InspectTab.OUTFIT -> {
-                            InfoLine("ASPECTO BASE", effectiveSkin?.name ?: slot.displayName)
+                            InfoLine("ASPECTO BASE", effectiveSkin?.name ?: agent.displayName)
                             InfoLine("ARMA EQUIPADA", weapon?.name ?: equippedWeaponId)
                             InfoLine("MASCOTA", pet?.name ?: equippedPetId)
                             InfoLine("PARACAÍDAS", glider?.name ?: equippedGliderId)
@@ -462,9 +436,9 @@ fun CharacterInspectOverlay(
                     }
                 }
 
-                if (onEquipSlot != null) {
+                if (onEquipAgent != null) {
                     Button(
-                        onClick = onEquipSlot,
+                        onClick = onEquipAgent,
                         enabled = !isCurrentlyEquipped,
                         colors = ButtonDefaults.buttonColors(
                             containerColor = CtaYellowClean,
@@ -802,7 +776,7 @@ private fun PipelineDiagnosticContent(
         }
     }
 
-    Text("PROBAR MODELO GLB REAL (4)", fontSize = 8.sp, fontWeight = FontWeight.Bold, color = NeonCyan)
+    Text("PROBAR MODELO GLB (${GlbHeroModel.entries.size})", fontSize = 8.sp, fontWeight = FontWeight.Bold, color = NeonCyan)
     FlowRow(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(4.dp),
@@ -903,8 +877,13 @@ private fun PipelineDiagnosticContent(
                     Text("• $warn", fontSize = 7.5.sp, color = WarmGold)
                 }
             } else {
-                InfoLine("ESPERADO", "${spec.expectedHeightMeters} m · ${spec.expectedJoints} joints")
-                Text("Licencia: ${spec.license}", fontSize = 7.2.sp, color = TextSecondary)
+                if (spec != null) {
+                    InfoLine("ESPERADO", "${spec.expectedHeightMeters} m · ${spec.expectedJoints} joints")
+                    Text("Licencia: ${spec.license}", fontSize = 7.2.sp, color = TextSecondary)
+                } else {
+                    InfoLine("ARCHIVO", activeModel.fileName)
+                    Text("Fuente: Nikagdx/Personajes (main)", fontSize = 7.2.sp, color = TextSecondary)
+                }
             }
         }
     }
@@ -958,7 +937,7 @@ private fun PipelineDiagnosticContent(
         }
     }
     Text(
-        "Fuente: ${spec.sourceRepo} · ${spec.license}",
+        "Fuente: ${spec?.sourceRepo ?: "Nikagdx/Personajes (main)"} · ${spec?.license ?: "GLB remoto / assets"}",
         fontSize = 7.sp,
         color = TextSecondary
     )

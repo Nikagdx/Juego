@@ -711,7 +711,15 @@ object GameCatalog {
     fun glider(id: String): GliderDef = gliders.firstOrNull { it.id == id } ?: gliders.first()
 
     const val DEFAULT_SKIN_ID: String = "kael_ronin"
-    val VALID_SKIN_IDS: Set<String> = setOf("kael_ronin", "nova_valkyrie", "lyra_archmage", "shade_demon")
+    val VALID_SKIN_IDS: Set<String> = setOf(
+        "kael_ronin",
+        "nova_valkyrie",
+        "lyra_archmage",
+        "shade_demon",
+        "kira",
+        "nova",
+        "kira_demonio"
+    )
 
     fun normalizeSkinId(id: String?): String =
         id?.takeIf { it in VALID_SKIN_IDS } ?: DEFAULT_SKIN_ID
@@ -743,6 +751,24 @@ object GameCatalog {
             "Dama demonio 3D con cuernos carmesí, vestido gótico y capa oscura.",
             accessoryTag = "CF_LILITHX", hairColor = 0xFF3B1554, visorColor = 0xFFFF2A55,
             auraColor = 0xFFFF2A55, energyWings = true, detailTag = "Modelo 3D GLB · Tienda y Pase"
+        ),
+        SkinDef(
+            "kira", "Kira", SkinRarity.EPIC, 0xFF1F2937, 0xFF0F172A, 0xFF38BDF8,
+            "Operadora táctica 3D (kira.glb) con animaciones idle_afk, AFK_bajo, walk, run y slide.",
+            accessoryTag = "GLB_KIRA", hairColor = 0xFF0F172A, visorColor = 0xFF38BDF8,
+            auraColor = 0xFF38BDF8, detailTag = "Modelo 3D GLB · Personajes"
+        ),
+        SkinDef(
+            "nova", "Nova", SkinRarity.LEGENDARY, 0xFF16324F, 0xFF0B1829, 0xFF00E5FF,
+            "Combatiente futurista 3D (nova.glb) con animaciones idle_afk, walk, run y slide.",
+            accessoryTag = "GLB_NOVA", hairColor = 0xFFE2E8F0, visorColor = 0xFF00E5FF,
+            auraColor = 0xFF00E5FF, detailTag = "Modelo 3D GLB · Personajes"
+        ),
+        SkinDef(
+            "kira_demonio", "Kira Demonio", SkinRarity.MYTHIC, 0xFF3B0A1E, 0xFF14060E, 0xFFFF2A55,
+            "Variante demoníaca 3D (kira-demonio.glb) con animaciones idle_afk, AFK_bajo, walk, run y slide.",
+            accessoryTag = "GLB_KIRA_DEMONIO", hairColor = 0xFF2B0B24, visorColor = 0xFFFF2A55,
+            auraColor = 0xFFFF2A55, energyWings = true, detailTag = "Modelo 3D GLB · Personajes"
         )
     )
 

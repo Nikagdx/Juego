@@ -1,7 +1,9 @@
 package com.example
 
-import com.example.game.BundledCharacterSkinCatalog
+import com.example.data.model.GameCatalog
+import com.example.game.GlbHeroModel
 import com.example.game.GlbPipeline
+import com.example.ui.screens.CYBER_AGENT_ROSTER
 import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -10,7 +12,7 @@ import org.junit.Test
 class BundledCharacterSkinsTest {
 
     @Test
-    fun allThirteenBundledGlbFilesExistAndAreValid() {
+    fun bundledAndRegisteredGlbSkinsMatchExpectedInventory() {
         val dir = File("src/main/assets/models/characters")
         assertTrue("Expected assets/models/characters directory", dir.isDirectory)
 
@@ -20,27 +22,40 @@ class BundledCharacterSkinsTest {
             ?.sorted()
             .orEmpty()
 
-        val catalogFiles = BundledCharacterSkinCatalog.knownSkins.map { it.fileName }.sorted()
-        assertEquals("Catalog must match all 13 bundled GLB files", actualFiles, catalogFiles)
-        assertEquals(13, catalogFiles.size)
+        val expectedBundledFour = listOf(
+            "Kael_Ronin.glb",
+            "Lyra_Archmage.glb",
+            "Nova_Valkyrie.glb",
+            "Shade_Demon.glb"
+        )
+        assertEquals("Only the 4 bundled original GLB files should exist on disk", expectedBundledFour, actualFiles)
+        assertEquals(7, GameCatalog.skins.size)
+        assertEquals(7, CYBER_AGENT_ROSTER.size)
+        assertEquals(
+            "https://raw.githubusercontent.com/Nikagdx/Personajes/main/kira.glb",
+            GlbHeroModel.KIRA.url
+        )
+        assertEquals(
+            "https://raw.githubusercontent.com/Nikagdx/Personajes/main/nova.glb",
+            GlbHeroModel.NOVA.url
+        )
+        assertEquals(
+            "https://raw.githubusercontent.com/Nikagdx/Personajes/main/kira-demonio.glb",
+            GlbHeroModel.KIRA_DEMONIO.url
+        )
 
-        BundledCharacterSkinCatalog.knownSkins.forEach { skin ->
-            val file = File(dir, skin.fileName)
-            assertTrue("Missing file ${skin.fileName}", file.exists())
+        expectedBundledFour.forEach { fileName ->
+            val file = File(dir, fileName)
+            assertTrue("Missing file $fileName", file.exists())
             val report = GlbPipeline.validateFile(file)
             assertTrue(
-                "Invalid GLB ${skin.fileName}: ${report.issues.joinToString()}",
+                "Invalid GLB $fileName: ${report.issues.joinToString()}",
                 report.isValid
             )
-            assertTrue("Expected animations inside ${skin.fileName}", report.animationsCount > 0)
+            assertEquals("Animation count mismatch for $fileName", 11, report.animationsCount)
             assertEquals(
-                "Animation count mismatch for ${skin.fileName}",
-                skin.animCount,
-                report.animationsCount
-            )
-            assertEquals(
-                "Front yaw mismatch for ${skin.fileName}",
-                skin.frontYawDeg,
+                "Front yaw mismatch for $fileName",
+                180f,
                 GlbPipeline.detectFrontYawDeg(file),
                 0.01f
             )
@@ -53,17 +68,5 @@ class BundledCharacterSkinsTest {
         val inter = File("src/main/res/font/inter.ttf")
         assertTrue("rajdhani.ttf must exist in res/font", rajdhani.exists() && rajdhani.length() > 10_000L)
         assertTrue("inter.ttf must exist in res/font", inter.exists() && inter.length() > 10_000L)
-    }
-
-    @Test
-    fun formatDisplayNameCleansFutureFileNames() {
-        assertEquals(
-            "Cyber Ninja Girl",
-            BundledCharacterSkinCatalog.formatDisplayName("anime-cyber-ninja-girl-animado.glb")
-        )
-        assertEquals(
-            "Miku Idol",
-            BundledCharacterSkinCatalog.formatDisplayName("Miku_Idol.glb")
-        )
     }
 }

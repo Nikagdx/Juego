@@ -40,6 +40,21 @@ enum class GlbHeroModel(
         id = "shade_demon",
         fileName = "Shade_Demon.glb",
         url = "https://raw.githubusercontent.com/Nikagdx/Personajes/main/Shade_Demon.glb"
+    ),
+    KIRA(
+        id = "kira",
+        fileName = "kira.glb",
+        url = "https://raw.githubusercontent.com/Nikagdx/Personajes/main/kira.glb"
+    ),
+    NOVA(
+        id = "nova",
+        fileName = "nova.glb",
+        url = "https://raw.githubusercontent.com/Nikagdx/Personajes/main/nova.glb"
+    ),
+    KIRA_DEMONIO(
+        id = "kira_demonio",
+        fileName = "kira-demonio.glb",
+        url = "https://raw.githubusercontent.com/Nikagdx/Personajes/main/kira-demonio.glb"
     )
 }
 
@@ -50,6 +65,9 @@ object GlbCharacterResolver {
         GlbHeroModel.NOVA_VALKYRIE.id -> GlbHeroModel.NOVA_VALKYRIE
         GlbHeroModel.LYRA_ARCHMAGE.id -> GlbHeroModel.LYRA_ARCHMAGE
         GlbHeroModel.SHADE_DEMON.id -> GlbHeroModel.SHADE_DEMON
+        GlbHeroModel.KIRA.id -> GlbHeroModel.KIRA
+        GlbHeroModel.NOVA.id -> GlbHeroModel.NOVA
+        GlbHeroModel.KIRA_DEMONIO.id -> GlbHeroModel.KIRA_DEMONIO
         "moonlit_butterfly" -> GlbHeroModel.LYRA_ARCHMAGE
         else -> GlbHeroModel.KAEL_RONIN
     }

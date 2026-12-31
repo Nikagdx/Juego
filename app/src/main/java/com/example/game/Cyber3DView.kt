@@ -91,30 +91,44 @@ private fun io.github.sceneview.node.ModelNode.playClipSafe(
         if (count <= 0) return null
         val desired = requestedClipName?.takeIf { it.isNotBlank() } ?: "idle"
         var targetIdx = -1
+        val candidates = if (desired.equals("idle", ignoreCase = true) || desired.equals("idle_afk", ignoreCase = true)) {
+            listOf("idle_afk", "idle", "afk_bajo")
+        } else {
+            listOf(desired)
+        }
         // Exact case-insensitive match first (prevents "run" matching "run_shoot")
-        for (i in 0 until count) {
-            val clipName = animator.getAnimationName(i) ?: ""
-            if (clipName.equals(desired, ignoreCase = true)) {
-                targetIdx = i
-                break
-            }
-        }
-        if (targetIdx < 0) {
+        for (candidate in candidates) {
             for (i in 0 until count) {
                 val clipName = animator.getAnimationName(i) ?: ""
-                if (clipName.contains(desired, ignoreCase = true)) {
+                if (clipName.equals(candidate, ignoreCase = true)) {
                     targetIdx = i
                     break
                 }
             }
+            if (targetIdx >= 0) break
         }
         if (targetIdx < 0) {
-            for (i in 0 until count) {
-                val clipName = animator.getAnimationName(i) ?: ""
-                if (clipName.equals("idle", ignoreCase = true)) {
-                    targetIdx = i
-                    break
+            for (candidate in candidates) {
+                for (i in 0 until count) {
+                    val clipName = animator.getAnimationName(i) ?: ""
+                    if (clipName.contains(candidate, ignoreCase = true)) {
+                        targetIdx = i
+                        break
+                    }
                 }
+                if (targetIdx >= 0) break
+            }
+        }
+        if (targetIdx < 0) {
+            for (fallback in GlbPipelineSpec.LOBBY_IDLE_CLIPS) {
+                for (i in 0 until count) {
+                    val clipName = animator.getAnimationName(i) ?: ""
+                    if (clipName.equals(fallback, ignoreCase = true)) {
+                        targetIdx = i
+                        break
+                    }
+                }
+                if (targetIdx >= 0) break
             }
         }
         if (targetIdx < 0) targetIdx = 0
@@ -127,7 +141,7 @@ private fun io.github.sceneview.node.ModelNode.playClipSafe(
 }
 
 private fun io.github.sceneview.node.ModelNode.playIdleAnimationSafe() {
-    playClipSafe(requestedClipName = "idle", loop = true, speed = 1f)
+    playClipSafe(requestedClipName = "idle_afk", loop = true, speed = 1f)
 }
 
 @androidx.compose.runtime.Stable
@@ -172,9 +186,7 @@ fun Cyber3DLobbyView(
     showCircularPlatform: Boolean = false,
     requestedClipName: String? = null,
     onModelReport: ((GlbValidationReport?) -> Unit)? = null,
-    onAvailableClips: ((List<String>) -> Unit)? = null,
-    visualStyle: CharacterVisualStyle? = null,
-    overrideBundledGlbFileName: String? = null
+    onAvailableClips: ((List<String>) -> Unit)? = null
 ) {
     if (focusPetOnly && pet != null) {
         Cyber3DPetLegacyView(
@@ -198,29 +210,16 @@ fun Cyber3DLobbyView(
 
     val context = LocalContext.current
     val inPreview = LocalInspectionMode.current
-    val glbModel = remember(visualStyle?.baseModel, character.id, skin?.id, skin?.neonTrimColor, skin?.primaryColor) {
-        visualStyle?.baseModel ?: GlbCharacterResolver.resolve(character, skin)
+    val glbModel = remember(character.id, skin?.id, skin?.neonTrimColor, skin?.primaryColor) {
+        GlbCharacterResolver.resolve(character, skin)
     }
-    val effectiveVisualStyle = if (overrideBundledGlbFileName != null) null else visualStyle
-    val loadKey = overrideBundledGlbFileName ?: glbModel.id
-    val defaultFrontYawDeg = remember(overrideBundledGlbFileName, glbModel) {
-        if (overrideBundledGlbFileName != null) {
-            BundledCharacterSkinCatalog.forFileName(overrideBundledGlbFileName).frontYawDeg
-        } else {
-            180f
-        }
-    }
-    var baseFrontYawDeg by remember(loadKey) { mutableStateOf(defaultFrontYawDeg) }
+    val loadKey = glbModel.id
+    var baseFrontYawDeg by remember(loadKey) { mutableStateOf(180f) }
 
     var retryToken by remember { mutableIntStateOf(0) }
     var cachedUri by remember(loadKey) {
         mutableStateOf(
-            when {
-                inPreview -> null
-                overrideBundledGlbFileName != null ->
-                    BundledCharacterSkinCatalog.getCachedPreviewUriIfValid(context, overrideBundledGlbFileName)
-                else -> GlbModelCache.getCachedUriIfValid(context, glbModel)
-            }
+            if (inPreview) null else GlbModelCache.getCachedUriIfValid(context, glbModel)
         )
     }
     var downloadError by remember(loadKey) { mutableStateOf<String?>(null) }
@@ -231,34 +230,12 @@ fun Cyber3DLobbyView(
         val uri = cachedUri ?: return@LaunchedEffect
         val file = java.io.File(uri.removePrefix("file://"))
         baseFrontYawDeg = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-            GlbPipeline.detectFrontYawDeg(file, fallbackDeg = defaultFrontYawDeg)
+            GlbPipeline.detectFrontYawDeg(file, fallbackDeg = 180f)
         }
     }
 
     LaunchedEffect(loadKey, retryToken, inPreview) {
         if (inPreview) return@LaunchedEffect
-        if (overrideBundledGlbFileName != null) {
-            val existing = BundledCharacterSkinCatalog.getCachedPreviewUriIfValid(context, overrideBundledGlbFileName)
-            if (existing != null) {
-                cachedUri = existing
-                downloadError = null
-                return@LaunchedEffect
-            }
-            downloadError = null
-            cachedUri = null
-            onModelReport?.invoke(null)
-            BundledCharacterSkinCatalog.copyBundledSkinToCache(context, overrideBundledGlbFileName)
-                .onSuccess { uri ->
-                    cachedUri = uri
-                    downloadError = null
-                }
-                .onFailure { err ->
-                    downloadError = err.localizedMessage?.takeIf { it.isNotBlank() }
-                        ?: err::class.simpleName
-                        ?: "Error al cargar $overrideBundledGlbFileName"
-                }
-            return@LaunchedEffect
-        }
         val existing = GlbModelCache.getCachedUriIfValid(context, glbModel)
         if (existing != null) {
             cachedUri = existing
@@ -285,11 +262,6 @@ fun Cyber3DLobbyView(
         }
     }
 
-    LaunchedEffect(modelNodeRef, effectiveVisualStyle) {
-        val node = modelNodeRef ?: return@LaunchedEffect
-        applyCharacterVisualStyle(node, effectiveVisualStyle)
-    }
-
     LaunchedEffect(modelNodeRef, requestedClipName, animMode, emoteTrigger) {
         val node = modelNodeRef ?: return@LaunchedEffect
         val clip = requestedClipName?.takeIf { it.isNotBlank() } ?: when {
@@ -301,7 +273,7 @@ fun Cyber3DLobbyView(
             animMode == PreviewAnimMode.VICTORY -> "heal"
             else -> "idle"
         }
-        val shouldLoop = clip != "death" && clip != "jump" && clip != "slide"
+        val shouldLoop = !clip.equals("death", ignoreCase = true) && !clip.equals("jump", ignoreCase = true)
         node.playClipSafe(requestedClipName = clip, loop = shouldLoop, speed = 1f)
     }
 
@@ -427,9 +399,7 @@ fun Cyber3DLobbyView(
                             androidx.compose.runtime.key(fileUri) {
                                 val yawDeg = baseFrontYawDeg + (yawOffset * 180f / PI.toFloat())
                                 val safeZoom = zoom.coerceIn(0.65f, 1.8f)
-                                val sx = safeZoom * (effectiveVisualStyle?.scaleXZMultiplier ?: 1f)
-                                val sy = safeZoom * (effectiveVisualStyle?.scaleYMultiplier ?: 1f)
-                                Node(scale = Scale(x = sx, y = sy, z = sx)) {
+                                Node(scale = Scale(x = safeZoom, y = safeZoom, z = safeZoom)) {
                                     ModelNode(
                                         modelInstance = loadState.instance,
                                         autoAnimate = false,
@@ -438,7 +408,6 @@ fun Cyber3DLobbyView(
                                         rotation = Rotation(x = 0f, y = yawDeg, z = 0f),
                                         apply = {
                                             modelNodeRef = this
-                                            applyCharacterVisualStyle(this, effectiveVisualStyle)
                                             val clips = getAvailableClipNamesSafe()
                                             onAvailableClips?.invoke(clips)
                                             playClipSafe(requestedClipName ?: "idle", loop = true, speed = 1f)
@@ -465,9 +434,7 @@ fun Cyber3DLobbyView(
                             androidx.compose.runtime.key(fileUri) {
                                 val yawDeg = baseFrontYawDeg + (yawOffset * 180f / PI.toFloat())
                                 val safeZoom = zoom.coerceIn(0.65f, 1.8f)
-                                val sx = safeZoom * (effectiveVisualStyle?.scaleXZMultiplier ?: 1f)
-                                val sy = safeZoom * (effectiveVisualStyle?.scaleYMultiplier ?: 1f)
-                                Node(scale = Scale(x = sx, y = sy, z = sx)) {
+                                Node(scale = Scale(x = safeZoom, y = safeZoom, z = safeZoom)) {
                                     ModelNode(
                                         modelInstance = loadState.instance,
                                         autoAnimate = false,
@@ -476,7 +443,6 @@ fun Cyber3DLobbyView(
                                         rotation = Rotation(x = 0f, y = yawDeg, z = 0f),
                                         apply = {
                                             modelNodeRef = this
-                                            applyCharacterVisualStyle(this, effectiveVisualStyle)
                                             val clips = getAvailableClipNamesSafe()
                                             onAvailableClips?.invoke(clips)
                                             playClipSafe(requestedClipName ?: "idle", loop = true, speed = 1f)

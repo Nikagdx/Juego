@@ -126,7 +126,7 @@ private enum class GlbAnim(val clipName: String, val loop: Boolean, val holdLast
     RELOAD("reload", loop = true),
     HEAL("heal", loop = true),
     CROUCH("crouch", loop = true),
-    SLIDE("slide", loop = false),
+    SLIDE("slide", loop = true),
     DEATH("death", loop = false, holdLastFrame = true)
 }
 
@@ -220,23 +220,42 @@ private fun updateModelAnimation(
             state.lastSpeedScale = targetSpeed
 
             val count = node.animationCount
-            // Exact case-insensitive match first, then substring fallback (prevents "run" matching "run_shoot")
-            for (i in 0 until count) {
-                val clipName = node.animator.getAnimationName(i) ?: ""
-                if (clipName.equals(desired.clipName, ignoreCase = true)) {
-                    state.clipIndex = i
-                    state.clipDurationSec = node.animator.getAnimationDuration(i)
-                    break
-                }
+            val fallbackChain = when (desired) {
+                GlbAnim.IDLE -> listOf("idle", "idle_afk", "afk_bajo")
+                GlbAnim.CROUCH -> listOf("crouch", "afk_bajo", "idle_afk", "idle")
+                GlbAnim.WALK -> listOf("walk", "run", "idle_afk", "idle")
+                GlbAnim.RUN -> listOf("run", "walk", "idle_afk", "idle")
+                GlbAnim.SLIDE -> listOf("slide", "run", "walk")
+                GlbAnim.SHOOT -> listOf("shoot", "idle_afk", "idle")
+                GlbAnim.RUN_SHOOT -> listOf("run_shoot", "shoot", "run", "walk")
+                GlbAnim.JUMP,
+                GlbAnim.RELOAD,
+                GlbAnim.HEAL,
+                GlbAnim.DEATH -> listOf(desired.clipName, "idle", "idle_afk", "afk_bajo")
             }
-            if (state.clipIndex < 0) {
+            // Exact case-insensitive match first (prevents "run" matching "run_shoot")
+            for (candidate in fallbackChain) {
                 for (i in 0 until count) {
                     val clipName = node.animator.getAnimationName(i) ?: ""
-                    if (clipName.contains(desired.clipName, ignoreCase = true)) {
+                    if (clipName.equals(candidate, ignoreCase = true)) {
                         state.clipIndex = i
                         state.clipDurationSec = node.animator.getAnimationDuration(i)
                         break
                     }
+                }
+                if (state.clipIndex >= 0) break
+            }
+            if (state.clipIndex < 0) {
+                for (candidate in fallbackChain) {
+                    for (i in 0 until count) {
+                        val clipName = node.animator.getAnimationName(i) ?: ""
+                        if (clipName.contains(candidate, ignoreCase = true)) {
+                            state.clipIndex = i
+                            state.clipDurationSec = node.animator.getAnimationDuration(i)
+                            break
+                        }
+                    }
+                    if (state.clipIndex >= 0) break
                 }
             }
             node.playingAnimations.clear()
@@ -865,24 +884,15 @@ private fun CombatInstancedScene(
                 // Player GLB instance (animations driven by fighter state + visible 3D weapon rig)
                 val playerInstance = readyInstances[plan.playerSlot.first]?.get(plan.playerSlot.second)
                 if (playerInstance != null) {
-                    val combatCtx = androidx.compose.ui.platform.LocalContext.current
-                    val playerVisualStyle = remember(combatCtx, plan.playerSlot.first) {
-                        val slotId = combatCtx
-                            .getSharedPreferences("cyberclub_roster_prefs", android.content.Context.MODE_PRIVATE)
-                            .getString("selected_slot_id", null)
-                        CharacterVariantStyles.forSlot(slotId)
-                            ?.takeIf { it.baseModel == plan.playerSlot.first }
-                    }
                     val glider = GameCatalog.glider(engine.selectedGliderId)
                     Node(apply = { nodes.playerWrap = this }) {
                         ModelNode(
                             modelInstance = playerInstance,
                             autoAnimate = false,
-                            scaleToUnits = GlbPipelineSpec.TARGET_HEIGHT_METERS * (playerVisualStyle?.scaleYMultiplier ?: 1f),
+                            scaleToUnits = GlbPipelineSpec.TARGET_HEIGHT_METERS,
                             centerOrigin = Position(x = 0f, y = -1f, z = 0f),
                             apply = {
                                 nodes.playerModelNode = this
-                                applyCharacterVisualStyle(this, playerVisualStyle)
                             }
                         )
                         // Visible 3D Weapon + Muzzle Flash Rig
