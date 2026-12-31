@@ -49,11 +49,17 @@ import com.example.data.model.FriendEntry
 import com.example.data.model.MatchInvite
 import com.example.ui.theme.AlertRed
 import com.example.ui.theme.HoloGreen
-import com.example.ui.theme.MatteBorderSubtle
-import com.example.ui.theme.MatteSurfaceDark
+import com.example.ui.theme.InterFamily
+import com.example.ui.theme.LobbyAccentIce
+import com.example.ui.theme.LobbyAmberCta
+import com.example.ui.theme.LobbyBorderThin
+import com.example.ui.theme.LobbyDarkBase
+import com.example.ui.theme.LobbyPanelDark
+import com.example.ui.theme.LobbyPanelSteel
 import com.example.ui.theme.NeonCyan
 import com.example.ui.theme.NeonMagenta
 import com.example.ui.theme.PanelGlass
+import com.example.ui.theme.RajdhaniFamily
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
 import com.example.ui.theme.VoidBlack
@@ -74,18 +80,18 @@ fun DuoSquadCard(
 ) {
     Column(
         modifier = modifier
-            .width(204.dp)
-            .clip(RoundedCornerShape(6.dp))
-            .background(MatteSurfaceDark)
+            .width(172.dp)
+            .clip(RoundedCornerShape(3.dp))
+            .background(LobbyPanelDark)
             .border(
-                width = 1.dp,
-                color = if (partner != null) HoloGreen.copy(alpha = 0.8f) else if (pendingInviteCount > 0) WarmGold else MatteBorderSubtle,
-                shape = RoundedCornerShape(6.dp)
+                width = 0.8.dp,
+                color = if (partner != null) HoloGreen.copy(alpha = 0.8f) else if (pendingInviteCount > 0) LobbyAmberCta else LobbyBorderThin,
+                shape = RoundedCornerShape(3.dp)
             )
             .clickable(onClick = onOpenFriendsDrawer)
-            .padding(horizontal = 8.dp, vertical = 6.dp)
+            .padding(horizontal = 6.dp, vertical = 5.dp)
             .testTag("lobby_duo_squad_card"),
-        verticalArrangement = Arrangement.spacedBy(5.dp)
+        verticalArrangement = Arrangement.spacedBy(4.dp)
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -94,18 +100,20 @@ fun DuoSquadCard(
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                horizontalArrangement = Arrangement.spacedBy(3.dp)
             ) {
                 Icon(
                     imageVector = Icons.Default.Groups,
                     contentDescription = "Equipo Dúo",
-                    tint = if (partner != null) HoloGreen else NeonCyan,
-                    modifier = Modifier.size(13.dp)
+                    tint = if (partner != null) HoloGreen else LobbyAccentIce,
+                    modifier = Modifier.size(11.dp)
                 )
                 Text(
-                    text = if (partner != null) "EQUIPO DÚO (2/2)" else "EQUIPO DÚO (1/2)",
-                    fontSize = 8.5.sp,
-                    fontWeight = FontWeight.Black,
+                    text = if (partner != null) "EQUIPO (2/2)" else "EQUIPO (1/2)",
+                    fontFamily = RajdhaniFamily,
+                    fontSize = 9.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 0.5.sp,
                     color = if (partner != null) HoloGreen else TextPrimary
                 )
             }
@@ -113,15 +121,16 @@ fun DuoSquadCard(
                 Box(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
-                        .clip(CircleShape)
-                        .background(WarmGold)
-                        .padding(horizontal = 5.dp, vertical = 1.dp)
+                        .clip(RoundedCornerShape(2.dp))
+                        .background(LobbyAmberCta)
+                        .padding(horizontal = 4.dp, vertical = 1.dp)
                 ) {
                     Text(
-                        text = "$pendingInviteCount INV",
+                        text = "$pendingInviteCount",
+                        fontFamily = RajdhaniFamily,
                         fontSize = 7.5.sp,
-                        fontWeight = FontWeight.Black,
-                        color = VoidBlack
+                        fontWeight = FontWeight.Bold,
+                        color = LobbyDarkBase
                     )
                 }
             }
@@ -131,47 +140,51 @@ fun DuoSquadCard(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(4.dp))
-                .background(VoidBlack.copy(alpha = 0.5f))
-                .padding(horizontal = 6.dp, vertical = 4.dp),
+                .clip(RoundedCornerShape(2.dp))
+                .background(LobbyDarkBase.copy(alpha = 0.72f))
+                .border(0.5.dp, LobbyBorderThin, RoundedCornerShape(2.dp))
+                .padding(horizontal = 5.dp, vertical = 3.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(5.dp)
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
         ) {
-            Box(modifier = Modifier.size(7.dp).clip(CircleShape).background(HoloGreen))
+            Box(modifier = Modifier.size(5.dp).clip(CircleShape).background(HoloGreen))
             Text(
                 text = myName.ifBlank { "TÚ" },
-                fontSize = 9.5.sp,
-                fontWeight = FontWeight.Bold,
+                fontFamily = InterFamily,
+                fontSize = 8.5.sp,
+                fontWeight = FontWeight.Medium,
                 color = TextPrimary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f)
             )
-            Text("LÍDER", fontSize = 7.sp, fontWeight = FontWeight.Black, color = WarmGold)
+            Text("LÍDER", fontFamily = RajdhaniFamily, fontSize = 7.sp, fontWeight = FontWeight.Bold, color = LobbyAmberCta)
         }
 
-        // Partner slot (either empty "+ INVITAR DÚO" or active teammate with leave button)
+        // Partner slot (either empty "+ INVITAR AMIGO" or active teammate with leave button)
         if (partner == null) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .minimumInteractiveComponentSize()
-                    .clip(RoundedCornerShape(4.dp))
-                    .background(NeonCyan.copy(alpha = 0.14f))
-                    .border(1.dp, NeonCyan.copy(alpha = 0.55f), RoundedCornerShape(4.dp))
+                    .clip(RoundedCornerShape(2.dp))
+                    .background(LobbyPanelSteel)
+                    .border(0.8.dp, LobbyBorderThin, RoundedCornerShape(2.dp))
                     .clickable(onClick = onOpenFriendsDrawer)
-                    .padding(horizontal = 6.dp, vertical = 4.dp)
+                    .padding(horizontal = 5.dp, vertical = 3.dp)
                     .testTag("lobby_invite_duo_slot"),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.Center
             ) {
-                Icon(Icons.Default.PersonAdd, contentDescription = "Invitar a Dúo", tint = NeonCyan, modifier = Modifier.size(13.dp))
-                Spacer(Modifier.width(5.dp))
+                Icon(Icons.Default.PersonAdd, contentDescription = "Invitar a Dúo", tint = LobbyAccentIce, modifier = Modifier.size(11.dp))
+                Spacer(Modifier.width(4.dp))
                 Text(
-                    text = "INVITAR AMIGO",
+                    text = "INVITAR AMIGOS",
+                    fontFamily = RajdhaniFamily,
                     fontSize = 8.5.sp,
-                    fontWeight = FontWeight.Black,
-                    color = NeonCyan
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 0.5.sp,
+                    color = TextPrimary
                 )
             }
         } else {
@@ -276,6 +289,7 @@ fun LobbyFriendsDrawer(
     onAcceptInvite: (MatchInvite) -> Unit,
     onDeclineInvite: (MatchInvite) -> Unit,
     onLeaveDuo: () -> Unit,
+    onInspectFriend: (FriendEntry) -> Unit = {},
     onOpenFullFriends: () -> Unit,
     onLinkGoogle: () -> Unit,
     onDismiss: () -> Unit,
@@ -426,13 +440,15 @@ fun LobbyFriendsDrawer(
                     }
                 } else {
                     items(friends, key = { it.friendUid.ifBlank { it.id } }) { f ->
-                        val isPending = f.status == "PENDING"
+                        val isIncoming = f.isIncomingPending
+                        val isOutgoing = f.isOutgoingPending
                         val isPartner = partner?.uid == f.friendUid
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(8.dp))
                                 .background(VoidBlack.copy(alpha = 0.65f))
+                                .clickable { onInspectFriend(f) }
                                 .padding(horizontal = 8.dp, vertical = 6.dp),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
@@ -446,23 +462,28 @@ fun LobbyFriendsDrawer(
                                     modifier = Modifier
                                         .size(8.dp)
                                         .clip(CircleShape)
-                                        .background(if (isPending) WarmGold else HoloGreen)
+                                        .background(if (isIncoming || isOutgoing) WarmGold else HoloGreen)
                                 )
                                 Column {
                                     Text(f.displayName, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     Text(
-                                        if (isPending) "Solicitud pendiente" else f.playerCode.ifBlank { "Disponible" },
+                                        when {
+                                            isIncoming -> "Te envió solicitud"
+                                            isOutgoing -> "Solicitud enviada"
+                                            else -> f.playerCode.ifBlank { "Toca para ver perfil" }
+                                        },
                                         fontSize = 8.5.sp,
                                         color = TextSecondary
                                     )
                                 }
                             }
                             when {
-                                isPending -> Button(
+                                isIncoming -> Button(
                                     onClick = { onAcceptFriend(f.friendUid) },
                                     colors = ButtonDefaults.buttonColors(containerColor = HoloGreen, contentColor = VoidBlack),
                                     modifier = Modifier.minimumInteractiveComponentSize()
                                 ) { Text("ACEPTAR", fontSize = 8.5.sp, fontWeight = FontWeight.Black) }
+                                isOutgoing -> Text("ENVIADA", fontSize = 8.5.sp, fontWeight = FontWeight.Bold, color = WarmGold, modifier = Modifier.padding(end = 6.dp))
                                 isPartner -> Text("EN DÚO", fontSize = 9.sp, fontWeight = FontWeight.Black, color = HoloGreen, modifier = Modifier.padding(end = 6.dp))
                                 else -> Button(
                                     onClick = { onInviteDuo(f) },

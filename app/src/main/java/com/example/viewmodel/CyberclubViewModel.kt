@@ -202,6 +202,21 @@ class CyberclubViewModel(
     private val _searchResults = MutableStateFlow<List<PlayerDirectoryEntry>>(emptyList())
     val searchResults: StateFlow<List<PlayerDirectoryEntry>> = _searchResults.asStateFlow()
 
+    private val _discoverHasMore = MutableStateFlow(false)
+    val discoverHasMore: StateFlow<Boolean> = _discoverHasMore.asStateFlow()
+
+    private val _discoverLoading = MutableStateFlow(false)
+    val discoverLoading: StateFlow<Boolean> = _discoverLoading.asStateFlow()
+
+    private var discoverLastCursor: com.google.firebase.firestore.DocumentSnapshot? = null
+    private var lastDiscoverQuery: String = ""
+
+    private val _inspectedPlayer = MutableStateFlow<PlayerDirectoryEntry?>(null)
+    val inspectedPlayer: StateFlow<PlayerDirectoryEntry?> = _inspectedPlayer.asStateFlow()
+
+    private val _inspectedPlayerLoading = MutableStateFlow(false)
+    val inspectedPlayerLoading: StateFlow<Boolean> = _inspectedPlayerLoading.asStateFlow()
+
     private val _leaderboard = MutableStateFlow<List<PlayerDirectoryEntry>>(emptyList())
     val leaderboard: StateFlow<List<PlayerDirectoryEntry>> = _leaderboard.asStateFlow()
 
@@ -536,6 +551,15 @@ class CyberclubViewModel(
                                 }
                                 viewModelScope.launch { v3Repository.declineMatchInvite(inv.id) }
                             }
+                            "FRIEND_ACCEPTED" -> {
+                                if (inv.fromUid.isNotBlank() && inv.fromUid != uid) {
+                                    _statusBanner.value = "¡${inv.fromName.ifBlank { "Un jugador" }} aceptó tu solicitud de amistad!"
+                                    audioEngine.playRewardClaim()
+                                    viewModelScope.launch { v3Repository.finalizeFriendAcceptedBySignal(inv.fromUid, inv.id) }
+                                } else {
+                                    viewModelScope.launch { v3Repository.declineMatchInvite(inv.id) }
+                                }
+                            }
                         }
                     }
                 }
@@ -735,7 +759,10 @@ class CyberclubViewModel(
         if (isGuest) {
             updateGuestProfile { it.copy(selectedCharacterId = characterId.id) }
         } else {
-            viewModelScope.launch { repository.updateLoadoutSelection(characterId.id, _localWeaponId.value) }
+            viewModelScope.launch {
+                repository.updateLoadoutSelection(characterId.id, _localWeaponId.value)
+                v3Repository.syncPublicLoadout(characterId.id, _localSkinId.value, _localWeaponId.value, profile.value?.effectiveLevel?.toLong())
+            }
         }
     }
 
@@ -745,7 +772,10 @@ class CyberclubViewModel(
         if (isGuest) {
             updateGuestProfile { it.copy(selectedWeaponId = weaponId) }
         } else {
-            viewModelScope.launch { repository.updateLoadoutSelection(_localCharacter.value.id, weaponId) }
+            viewModelScope.launch {
+                repository.updateLoadoutSelection(_localCharacter.value.id, weaponId)
+                v3Repository.syncPublicLoadout(_localCharacter.value.id, _localSkinId.value, weaponId, profile.value?.effectiveLevel?.toLong())
+            }
         }
     }
 
@@ -756,7 +786,10 @@ class CyberclubViewModel(
         if (isGuest) {
             updateGuestProfile { it.copy(selectedSkinId = safeSkin) }
         } else {
-            viewModelScope.launch { v3Repository.updateCosmeticSelection(safeSkin, _localEmoteId.value) }
+            viewModelScope.launch {
+                v3Repository.updateCosmeticSelection(safeSkin, _localEmoteId.value)
+                v3Repository.syncPublicLoadout(_localCharacter.value.id, safeSkin, _localWeaponId.value, profile.value?.effectiveLevel?.toLong())
+            }
         }
     }
 
@@ -1931,10 +1964,56 @@ class CyberclubViewModel(
     }
 
     fun searchPlayers(query: String) {
+        discoverPlayers(query = query, reset = true)
+    }
+
+    fun discoverPlayers(query: String, reset: Boolean = true) {
         if (isGuest) return
-        viewModelScope.launch {
-            _searchResults.value = v3Repository.searchPlayers(query).getOrDefault(emptyList())
+        if (_discoverLoading.value && !reset) return
+        if (reset) {
+            lastDiscoverQuery = query
+            discoverLastCursor = null
         }
+        val activeQuery = if (reset) query else lastDiscoverQuery
+        val cursor = if (reset) null else discoverLastCursor
+        _discoverLoading.value = true
+        viewModelScope.launch {
+            val res = v3Repository.discoverPlayersPage(query = activeQuery, afterCursor = cursor, pageSize = 20)
+            res.onSuccess { page ->
+                _searchResults.value = if (reset) {
+                    page.items
+                } else {
+                    (_searchResults.value + page.items).distinctBy { it.userId }
+                }
+                discoverLastCursor = page.lastSnapshot
+                _discoverHasMore.value = page.hasMore
+            }.onFailure {
+                if (reset) _searchResults.value = emptyList()
+                _discoverHasMore.value = false
+            }
+            _discoverLoading.value = false
+        }
+    }
+
+    fun inspectPlayerProfile(targetUid: String, fallbackEntry: PlayerDirectoryEntry? = null) {
+        if (fallbackEntry != null) {
+            _inspectedPlayer.value = fallbackEntry
+        }
+        if (isGuest || targetUid.isBlank()) return
+        _inspectedPlayerLoading.value = true
+        viewModelScope.launch {
+            v3Repository.getPublicProfile(targetUid).onSuccess { remote ->
+                if (remote != null) {
+                    _inspectedPlayer.value = remote
+                }
+            }
+            _inspectedPlayerLoading.value = false
+        }
+    }
+
+    fun clearInspectedPlayer() {
+        _inspectedPlayer.value = null
+        _inspectedPlayerLoading.value = false
     }
 
     fun sendFriendRequest(target: PlayerDirectoryEntry, onDone: (String) -> Unit) {
@@ -1946,8 +2025,17 @@ class CyberclubViewModel(
         }
     }
 
-    fun acceptFriend(friendUid: String) { if (!isGuest) viewModelScope.launch { v3Repository.acceptFriendRequest(friendUid) } }
-    fun removeFriend(friendUid: String) { if (!isGuest) viewModelScope.launch { v3Repository.removeFriend(friendUid) } }
+    fun acceptFriend(friendUid: String) {
+        if (!isGuest) viewModelScope.launch { v3Repository.acceptFriendRequest(friendUid, profile.value) }
+    }
+
+    fun declineOrCancelFriend(friendUid: String) {
+        if (!isGuest) viewModelScope.launch { v3Repository.removeFriend(friendUid) }
+    }
+
+    fun removeFriend(friendUid: String) {
+        if (!isGuest) viewModelScope.launch { v3Repository.removeFriend(friendUid) }
+    }
 
     // --- OWNER / ADMIN STAFF ACTIONS ---
 

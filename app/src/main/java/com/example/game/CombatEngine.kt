@@ -462,6 +462,16 @@ class CombatEngine(
     var cameraFov: Float = 62f
         private set
 
+    // Free-look orbit camera (lets player look 360° / front view without changing aim yaw/pitch)
+    var freeLookActive: Boolean = false
+        private set
+    var freeLookFrontLocked: Boolean = false
+        private set
+    var freeLookYawOffset: Float = 0f
+        private set
+    var freeLookPitchOffset: Float = 0f
+        private set
+
     var phase: MatchPhase = MatchPhase.PLAYING
         private set
     var roundNumber: Int = 1
@@ -588,11 +598,52 @@ class CombatEngine(
 
     fun rotateCamera(deltaYawRad: Float, deltaPitchRad: Float) {
         if (paused || phase == MatchPhase.MATCH_END) return
+        if (freeLookFrontLocked) {
+            rotateFreeLook(deltaYawRad, deltaPitchRad)
+            return
+        }
         player.yaw += deltaYawRad
-        player.pitch = (player.pitch + deltaPitchRad).coerceIn(-0.68f, 0.72f)
+        player.pitch = (player.pitch + deltaPitchRad).coerceIn(-0.72f, 1.02f)
         if (deltaPitchRad < 0f && recoilPitchAccum > 0f) {
             recoilPitchAccum = max(0f, recoilPitchAccum + deltaPitchRad)
         }
+    }
+
+    fun setFreeLookActive(active: Boolean) {
+        freeLookActive = active
+        if (!active && !freeLookFrontLocked) {
+            // Smooth spring back handled inside updateCamera(dt)
+        }
+    }
+
+    fun rotateFreeLook(deltaYawRad: Float, deltaPitchRad: Float) {
+        if (paused || phase == MatchPhase.MATCH_END) return
+        freeLookActive = true
+        freeLookYawOffset += deltaYawRad
+        // Wrap cleanly within [-PI, PI] for smooth return
+        val twoPi = 2f * PI.toFloat()
+        while (freeLookYawOffset > PI.toFloat()) freeLookYawOffset -= twoPi
+        while (freeLookYawOffset < -PI.toFloat()) freeLookYawOffset += twoPi
+        freeLookPitchOffset = (freeLookPitchOffset + deltaPitchRad).coerceIn(-0.55f, 0.85f)
+    }
+
+    fun toggleFrontCamera(): Boolean {
+        freeLookFrontLocked = !freeLookFrontLocked
+        if (freeLookFrontLocked) {
+            freeLookActive = true
+            freeLookYawOffset = PI.toFloat()
+            freeLookPitchOffset = -0.06f
+        } else {
+            freeLookActive = false
+        }
+        return freeLookFrontLocked
+    }
+
+    fun resetFreeLook() {
+        freeLookActive = false
+        freeLookFrontLocked = false
+        freeLookYawOffset = 0f
+        freeLookPitchOffset = 0f
     }
 
     fun jump() {
@@ -1407,7 +1458,7 @@ class CombatEngine(
         if (timeSinceLastShot > 0.14f && recoilPitchAccum > 0f) {
             val recover = min(recoilPitchAccum, dt * 0.42f)
             recoilPitchAccum -= recover
-            player.pitch = (player.pitch - recover).coerceIn(-0.68f, 0.72f)
+            player.pitch = (player.pitch - recover).coerceIn(-0.72f, 1.02f)
         }
         shotBloomDeg = max(0f, shotBloomDeg - dt * (if (input.aiming) 7.5f else 5.0f))
         cameraShakeIntensity = max(0f, cameraShakeIntensity - dt * 1.8f)
@@ -1766,7 +1817,7 @@ class CombatEngine(
             val crouchRecoilMult = if (shooter.crouching) 0.80f else 1.0f
             val adsRecoilMult = if (shooter.aiming) 0.60f else 1.0f
             val kickRad = Math.toRadians(weapon.recoilDeg.toDouble()).toFloat() * 0.14f * crouchRecoilMult * adsRecoilMult
-            shooter.pitch = (shooter.pitch + kickRad).coerceIn(-0.68f, 0.72f)
+            shooter.pitch = (shooter.pitch + kickRad).coerceIn(-0.72f, 1.02f)
             recoilPitchAccum = min(0.24f, recoilPitchAccum + kickRad)
             shotBloomDeg = min(weapon.spreadDeg * 1.8f + 1.2f, shotBloomDeg + weapon.recoilDeg * 0.35f)
             cameraShakeIntensity = max(cameraShakeIntensity, (weapon.recoilDeg * 0.03f).coerceIn(0.03f, 0.22f))
@@ -2061,18 +2112,38 @@ class CombatEngine(
             }
         }
 
-        val shoulderOffset = if (player.aiming) 0.52f else if (activeVehicleId != null) 0.0f else 0.90f
+        // Smooth return to shoulder aim view when free-look is released
+        if (!freeLookActive && !freeLookFrontLocked) {
+            val returnFactor = (1f - kotlin.math.exp(-12f * dt.coerceIn(0f, 0.1f)))
+            freeLookYawOffset *= (1f - returnFactor)
+            freeLookPitchOffset *= (1f - returnFactor)
+            if (abs(freeLookYawOffset) < 0.004f) freeLookYawOffset = 0f
+            if (abs(freeLookPitchOffset) < 0.004f) freeLookPitchOffset = 0f
+        }
+
+        val orbitBlend = sin(abs(freeLookYawOffset) * 0.5f).coerceIn(0f, 1f).let { it * it }
+        val baseShoulderOffset = if (player.aiming) 0.52f else if (activeVehicleId != null) 0.0f else 0.90f
+        val shoulderOffset = baseShoulderOffset * (1f - orbitBlend)
         val backDist = when {
             brPhase == BrPhase.PARACHUTE -> 5.8f
             activeVehicleId != null -> 6.8f
+            freeLookFrontLocked -> 3.35f
             player.aiming -> 1.92f
             else -> baseCameraDistance.coerceIn(2.6f, 5.2f)
         }
         val camHeight = if (activeVehicleId != null) 2.9f else if (player.crouching) 1.32f else 1.74f
 
+        val camYaw = player.yaw + freeLookYawOffset
+        val camPitch = if (freeLookFrontLocked) {
+            freeLookPitchOffset.coerceIn(-0.62f, 0.95f)
+        } else {
+            (player.pitch + freeLookPitchOffset).coerceIn(-0.72f, 1.02f)
+        }
+
         val right = Vec3(cos(player.yaw), 0f, -sin(player.yaw))
-        val lookDir = directionFromAngles(player.yaw, player.pitch)
-        val anchor = player.pos + Vec3(0f, camHeight, 0f) + right * shoulderOffset
+        val lookDir = directionFromAngles(camYaw, camPitch)
+        val orbitCenter = player.pos + Vec3(0f, camHeight - 0.16f * orbitBlend, 0f)
+        val anchor = orbitCenter + right * shoulderOffset
 
         val backDir = lookDir * -1f
         var safeDist = backDist
@@ -2086,21 +2157,32 @@ class CombatEngine(
             if (d < safeDist) safeDist = max(0.55f, d - 0.35f)
         }
 
+        // Prevent camera from diving underground when looking up toward the sky
+        val minCamY = 0.45f
+        val rawEndY = anchor.y + backDir.y * safeDist
+        if (rawEndY < minCamY && backDir.y < -0.001f) {
+            val maxDistAboveFloor = ((anchor.y - minCamY) / (-backDir.y)).coerceAtLeast(1.15f)
+            safeDist = min(safeDist, maxDistAboveFloor)
+        }
+
         val desiredCamDist = safeDist
         val distLerp = if (desiredCamDist < currentCamDist) (dt * 28f).coerceIn(0f, 1f) else (dt * 10f).coerceIn(0f, 1f)
         currentCamDist += (desiredCamDist - currentCamDist) * distLerp
         val shakeX = if (cameraShakeIntensity > 0.005f) sin(cameraShakeTime * 1.7f) * cameraShakeIntensity * 0.22f else 0f
         val shakeY = if (cameraShakeIntensity > 0.005f) cos(cameraShakeTime * 2.3f) * cameraShakeIntensity * 0.18f else 0f
-        val desiredCam = anchor + backDir * currentCamDist + Vec3(shakeX, shakeY, 0f)
+        val rawDesiredCam = anchor + backDir * currentCamDist + Vec3(shakeX, shakeY, 0f)
+        val desiredCam = Vec3(rawDesiredCam.x, max(minCamY, rawDesiredCam.y), rawDesiredCam.z)
         val lerpT = (dt * 14f).coerceIn(0f, 1f)
         cameraPos = Vec3(
             cameraPos.x + (desiredCam.x - cameraPos.x) * lerpT,
-            cameraPos.y + (desiredCam.y - cameraPos.y) * lerpT,
+            max(minCamY, cameraPos.y + (desiredCam.y - cameraPos.y) * lerpT),
             cameraPos.z + (desiredCam.z - cameraPos.z) * lerpT
         )
+        // Always look straight along lookDir through anchor so looking up reveals the full sky
+        // and free-look 180° centers the player from the front
         cameraTarget = anchor + lookDir * 22f
         val targetFov = when {
-            player.aiming -> player.weapon.adsFov
+            player.aiming && !freeLookFrontLocked -> player.weapon.adsFov
             brPhase == BrPhase.PARACHUTE -> 72f
             player.sprinting -> 66f
             else -> 62f

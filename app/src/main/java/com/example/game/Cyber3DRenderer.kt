@@ -61,7 +61,9 @@ class Cyber3DRenderer(
     @Volatile var previewPet: PetDef? = null
     @Volatile var focusPetOnly: Boolean = false
     @Volatile var previewYawOffset: Float = 0f
+    @Volatile var previewPitchOffset: Float = 0f
     @Volatile var previewZoom: Float = 1.0f
+    @Volatile var weaponAutoRotate: Boolean = true
     @Volatile var previewAnimMode: PreviewAnimMode = PreviewAnimMode.IDLE
     @Volatile var hideLobbyFloor: Boolean = false
     @Volatile var emotePulse: Float = 0f
@@ -306,16 +308,19 @@ class Cyber3DRenderer(
         GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT or GLES20.GL_DEPTH_BUFFER_BIT)
         val aspect = surfaceWidth.toFloat() / surfaceHeight.toFloat()
         Matrix.perspectiveM(projMatrix, 0, 36f, aspect, 0.1f, 20f)
-        val camPos = Vec3(0f, 0.34f, 1.85f)
+        val safeZoom = previewZoom.coerceIn(0.65f, 2.0f)
+        val camPos = Vec3(0f, 0.34f / safeZoom.coerceAtLeast(0.8f), 1.85f / safeZoom)
         Matrix.setLookAtM(viewMatrix, 0, camPos.x, camPos.y, camPos.z, 0f, -0.02f, 0f, 0f, 1f, 0f)
         Matrix.multiplyMM(vpMatrix, 0, projMatrix, 0, viewMatrix, 0)
         use3DShader(camPos, 0xFF0F0D1A, 0.015f)
         val wep = previewWeapon ?: return
-        drawMesh(ringMesh, 0f, -0.34f, 0f, previewTime * 0.35f, 0f, 0.92f, 0.022f, 0.92f, 0xFFA855F7, 0.38f, 0.4f, 0.42f)
+        val spinYaw = if (weaponAutoRotate) previewTime * 0.55f + previewYawOffset else previewYawOffset
+        val tiltPitch = (if (weaponAutoRotate) sin(previewTime * 1.1f) * 0.05f else 0f) + previewPitchOffset.coerceIn(-0.9f, 0.9f)
+        drawMesh(ringMesh, 0f, -0.34f, 0f, previewTime * 0.35f, 0f, 0.92f, 0.022f, 0.92f, wep.accentColor, 0.38f, 0.4f, 0.42f)
         drawWeaponMesh(
             pos = Vec3(0f, 0.03f, 0f),
-            yaw = previewTime * 0.55f + previewYawOffset,
-            pitch = sin(previewTime * 1.1f) * 0.05f,
+            yaw = spinYaw,
+            pitch = tiltPitch,
             weapon = wep,
             scale = 1.62f,
             muzzle = 0f

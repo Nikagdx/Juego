@@ -10,6 +10,7 @@ import com.example.R
 
 val OrbitronFamily = FontFamily(Font(R.font.orbitron, FontWeight.Bold))
 val RajdhaniFamily = FontFamily(Font(R.font.rajdhani, FontWeight.SemiBold))
+val InterFamily = FontFamily(Font(R.font.inter, FontWeight.Normal))
 val JetBrainsMonoFamily = FontFamily(Font(R.font.jetbrains_mono, FontWeight.Medium))
 
 val CyberTypography = Typography(
@@ -56,38 +57,38 @@ val CyberTypography = Typography(
         letterSpacing = 0.5.sp
     ),
     bodyLarge = TextStyle(
-        fontFamily = RajdhaniFamily,
+        fontFamily = InterFamily,
         fontWeight = FontWeight.Normal,
         fontSize = 15.sp,
         lineHeight = 20.sp,
-        letterSpacing = 0.3.sp
+        letterSpacing = 0.2.sp
     ),
     bodyMedium = TextStyle(
-        fontFamily = RajdhaniFamily,
+        fontFamily = InterFamily,
         fontWeight = FontWeight.Normal,
         fontSize = 13.sp,
         lineHeight = 18.sp,
-        letterSpacing = 0.2.sp
+        letterSpacing = 0.15.sp
     ),
     labelLarge = TextStyle(
-        fontFamily = OrbitronFamily,
+        fontFamily = RajdhaniFamily,
         fontWeight = FontWeight.Bold,
         fontSize = 13.sp,
         lineHeight = 16.sp,
-        letterSpacing = 1.2.sp
+        letterSpacing = 1.1.sp
     ),
     labelMedium = TextStyle(
-        fontFamily = JetBrainsMonoFamily,
+        fontFamily = InterFamily,
         fontWeight = FontWeight.Medium,
         fontSize = 12.sp,
         lineHeight = 15.sp,
-        letterSpacing = 0.4.sp
+        letterSpacing = 0.3.sp
     ),
     labelSmall = TextStyle(
-        fontFamily = JetBrainsMonoFamily,
+        fontFamily = InterFamily,
         fontWeight = FontWeight.Medium,
         fontSize = 10.sp,
         lineHeight = 13.sp,
-        letterSpacing = 0.3.sp
+        letterSpacing = 0.25.sp
     )
 )

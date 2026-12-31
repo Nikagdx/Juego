@@ -145,6 +145,7 @@ object GlbModelCache {
 
     private val inFlight = ConcurrentHashMap<String, CompletableDeferred<Result<String>>>()
     private val validatedUriCache = ConcurrentHashMap<String, String>()
+    private val reportCache = ConcurrentHashMap<String, GlbValidationReport>()
     @Volatile private var versionChecked = false
     private val versionLock = Any()
 
@@ -157,6 +158,7 @@ object GlbModelCache {
             val stored = prefs.getInt(KEY_CACHE_VERSION, 0)
             if (stored != CACHE_VERSION) {
                 validatedUriCache.clear()
+                reportCache.clear()
                 val dir = File(appCtx.filesDir, MODELS_DIR)
                 if (dir.exists()) {
                     dir.listFiles()?.forEach { f ->
@@ -167,6 +169,27 @@ object GlbModelCache {
             }
             versionChecked = true
         }
+    }
+
+    fun resolveModelFile(context: Context, model: GlbHeroModel): File = modelFile(context, model)
+
+    fun getValidationReport(context: Context, model: GlbHeroModel): GlbValidationReport? {
+        ensureCacheVersion(context)
+        reportCache[model.id]?.let { return it }
+        val file = modelFile(context, model)
+        if (!file.exists()) return null
+        val report = GlbPipeline.validateFile(
+            file,
+            sourceKind = if (GlbAssetRegistry.hasBundledAsset(context, model.fileName)) {
+                GlbSourceKind.BUNDLED_ASSET
+            } else {
+                GlbSourceKind.CACHED_FILE
+            }
+        )
+        if (report.isValid) {
+            reportCache[model.id] = report
+        }
+        return report
     }
 
     fun getCachedUriIfValid(context: Context, model: GlbHeroModel): String? {
@@ -212,24 +235,64 @@ object GlbModelCache {
     }
 
     private fun isValidGlbFile(file: File): Boolean {
-        if (!file.exists() || !file.isFile || file.length() < 1024L) return false
+        if (!file.exists() || !file.isFile || file.length() < GlbPipelineSpec.MIN_VALID_GLB_BYTES) return false
         return try {
             FileInputStream(file).use { input ->
-                val header = ByteArray(4)
+                val header = ByteArray(12)
                 val read = input.read(header)
-                read == 4 && header.contentEquals(GLB_MAGIC)
+                if (read >= 12) {
+                    GlbPipeline.isQuickGlbHeaderValid(header)
+                } else {
+                    read >= 4 && header.copyOfRange(0, 4).contentEquals(GLB_MAGIC)
+                }
             }
         } catch (_: Exception) {
             false
         }
     }
 
+    private fun copyFromBundledAssetIfPresent(context: Context, model: GlbHeroModel, target: File): Result<String>? {
+        if (!GlbAssetRegistry.hasBundledAsset(context, model.fileName)) return null
+        val temp = File(target.parentFile, "${model.fileName}.asset.tmp")
+        return try {
+            context.applicationContext.assets.open(GlbAssetRegistry.bundledAssetPath(model.fileName)).use { input ->
+                FileOutputStream(temp).use { output ->
+                    input.copyTo(output, bufferSize = 16 * 1024)
+                    output.flush()
+                }
+            }
+            val report = GlbPipeline.validateFile(temp, sourceKind = GlbSourceKind.BUNDLED_ASSET)
+            if (!report.isValid) {
+                temp.delete()
+                return Result.failure(IOException(report.issues.firstOrNull() ?: "Asset GLB inválido: ${model.fileName}"))
+            }
+            if (!temp.renameTo(target)) {
+                temp.copyTo(target, overwrite = true)
+                temp.delete()
+            }
+            val uri = "file://${target.absolutePath}"
+            validatedUriCache[model.id] = uri
+            reportCache[model.id] = report.copy(label = model.fileName)
+            Result.success(uri)
+        } catch (e: Exception) {
+            temp.delete()
+            Result.failure(e)
+        }
+    }
+
     private fun downloadAndPersist(context: Context, model: GlbHeroModel): Result<String> {
         val target = modelFile(context, model)
         if (isValidGlbFile(target)) {
-            return Result.success("file://${target.absolutePath}")
+            val report = GlbPipeline.validateFile(target, sourceKind = GlbSourceKind.CACHED_FILE)
+            if (report.isValid) {
+                reportCache[model.id] = report
+                return Result.success("file://${target.absolutePath}")
+            }
+            reportCache.remove(model.id)
         }
         if (target.exists()) target.delete()
+
+        copyFromBundledAssetIfPresent(context, model, target)?.let { return it }
 
         val temp = File(target.parentFile, "${model.fileName}.tmp")
         if (temp.exists()) temp.delete()
@@ -254,9 +317,12 @@ object GlbModelCache {
                 }
             }
 
-            if (!isValidGlbFile(temp)) {
+            val report = GlbPipeline.validateFile(temp, sourceKind = GlbSourceKind.CACHED_FILE)
+            if (!report.isValid) {
                 temp.delete()
-                throw IOException("El archivo ${model.fileName} descargado no es un GLB válido")
+                val reason = report.issues.firstOrNull()
+                    ?: "El archivo ${model.fileName} descargado no es un GLB 2.0 válido"
+                throw IOException(reason)
             }
             if (!temp.renameTo(target)) {
                 temp.copyTo(target, overwrite = true)
@@ -264,6 +330,7 @@ object GlbModelCache {
             }
             val uri = "file://${target.absolutePath}"
             validatedUriCache[model.id] = uri
+            reportCache[model.id] = report.copy(label = model.fileName)
             Result.success(uri)
         } catch (e: Exception) {
             temp.delete()

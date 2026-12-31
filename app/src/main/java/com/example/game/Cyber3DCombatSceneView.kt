@@ -4,6 +4,9 @@ import android.opengl.Matrix
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -19,6 +22,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalInspectionMode
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.example.data.model.CharacterId
 import com.example.data.model.BrPhase
 import com.example.data.model.GameCatalog
@@ -598,9 +604,18 @@ private fun CombatInstancedScene(
     val materialLoader = rememberMaterialLoader(svEngine)
     val materials = remember(materialLoader) { CombatMaterialBank(materialLoader) }
 
-    val bermudaGeo = remember(engine.map.halfSize) {
-        BermudaSceneBuilder.build(engine.map.halfSize)
+    val envContext = LocalContext.current
+    val isLowQuality = quality == GraphicsQuality.LOW || quality == GraphicsQuality.MEDIUM
+
+    val kenneyPlacements = remember(isLowQuality) {
+        KenneyCityMapLayout.placements.filter { !it.detailOnly || !isLowQuality }
     }
+    val kenneyCounts = remember(isLowQuality) {
+        KenneyCityMapLayout.instanceCounts(includeDetail = !isLowQuality)
+    }
+    var kenneyInstances by remember(kenneyCounts) { mutableStateOf<Map<KenneyPiece, List<ModelInstance>>>(emptyMap()) }
+    var mapLoadNotice by remember(kenneyCounts) { mutableStateOf<String?>(null) }
+
     val mainLightNode = rememberMainLightNode(svEngine) {
         intensity = 185_000f
         isShadowCaster = false
@@ -623,7 +638,31 @@ private fun CombatInstancedScene(
             materials.destroyAll()
         }
     }
-    val isLowQuality = quality == GraphicsQuality.LOW || quality == GraphicsQuality.MEDIUM
+
+    // Load bundled Kenney GLB street/house/building pieces (+ sibling Textures/colormap.png) and GPU-instance repeated pieces
+    LaunchedEffect(envContext, modelLoader, kenneyCounts) {
+        mapLoadNotice = "Cargando mapa urbano (.glb)..."
+        val urisRes = KenneyAssetCache.preparePieces(envContext, kenneyCounts.keys)
+        val urisMap = urisRes.getOrNull()
+        if (urisMap == null) {
+            mapLoadNotice = "Error al cargar piezas del mapa: ${urisRes.exceptionOrNull()?.localizedMessage.orEmpty()}"
+            return@LaunchedEffect
+        }
+        val loaded = linkedMapOf<KenneyPiece, List<ModelInstance>>()
+        var failedCount = 0
+        for ((piece, needed) in kenneyCounts) {
+            val uri = urisMap[piece] ?: continue
+            val insts = runCatching { modelLoader.loadInstancedModel(uri, needed) }.getOrDefault(emptyList())
+            if (insts.isNotEmpty()) {
+                loaded[piece] = insts
+            } else {
+                failedCount++
+            }
+        }
+        kenneyInstances = loaded
+        mapLoadNotice = if (failedCount > 0) "No se pudieron instanciar $failedCount piezas del mapa" else null
+        invalidator.requestRender()
+    }
 
     val cameraNode = rememberCameraNode(svEngine) {
         position = Position(engine.cameraPos.x, engine.cameraPos.y, engine.cameraPos.z)
@@ -781,43 +820,19 @@ private fun CombatInstancedScene(
                     }
                 }
             ) {
-                val showTrim = !isLowQuality
-
-                // Unified sunlit tropical Isla Bermuda 3D map for ALL modes and map selections
-                for (b in bermudaGeo.boxes) {
-                    if (b.detailOnly && !showTrim) continue
-                    CubeNode(
-                        size = Size(b.sx, b.sy, b.sz),
-                        position = Position(b.x, b.y, b.z),
-                        materialInstance = if (b.unlit) {
-                            materials.unlit(b.color)
-                        } else {
-                            materials.lit(b.color, metallic = b.metallic, roughness = b.roughness)
-                        }
-                    )
-                }
-                for (c in bermudaGeo.cylinders) {
-                    CylinderNode(
-                        radius = c.radius,
-                        height = c.height,
-                        position = Position(c.x, c.y, c.z),
-                        rotation = if (c.rotZDeg != 0f) Rotation(z = c.rotZDeg) else Rotation(),
-                        materialInstance = if (c.unlit) {
-                            materials.unlit(c.color)
-                        } else {
-                            materials.lit(c.color, metallic = c.metallic, roughness = c.roughness)
-                        }
-                    )
-                }
-                for (s in bermudaGeo.spheres) {
-                    SphereNode(
-                        radius = s.radius,
-                        position = Position(s.x, s.y, s.z),
-                        materialInstance = if (s.unlit) {
-                            materials.unlit(s.color)
-                        } else {
-                            materials.lit(s.color, metallic = 0.0f, roughness = 0.90f)
-                        }
+                // Instanced modular Kenney City Kit GLB street map (reuses repeated pieces for smooth mobile FPS)
+                val kenneyCursor = HashMap<KenneyPiece, Int>()
+                for (p in kenneyPlacements) {
+                    val pool = kenneyInstances[p.piece] ?: continue
+                    val idx = kenneyCursor[p.piece] ?: 0
+                    if (idx >= pool.size) continue
+                    kenneyCursor[p.piece] = idx + 1
+                    ModelNode(
+                        modelInstance = pool[idx],
+                        autoAnimate = false,
+                        position = Position(p.x, p.y, p.z),
+                        rotation = Rotation(y = p.rotYDeg),
+                        scale = Scale(p.scale)
                     )
                 }
 
@@ -850,14 +865,25 @@ private fun CombatInstancedScene(
                 // Player GLB instance (animations driven by fighter state + visible 3D weapon rig)
                 val playerInstance = readyInstances[plan.playerSlot.first]?.get(plan.playerSlot.second)
                 if (playerInstance != null) {
+                    val combatCtx = androidx.compose.ui.platform.LocalContext.current
+                    val playerVisualStyle = remember(combatCtx, plan.playerSlot.first) {
+                        val slotId = combatCtx
+                            .getSharedPreferences("cyberclub_roster_prefs", android.content.Context.MODE_PRIVATE)
+                            .getString("selected_slot_id", null)
+                        CharacterVariantStyles.forSlot(slotId)
+                            ?.takeIf { it.baseModel == plan.playerSlot.first }
+                    }
                     val glider = GameCatalog.glider(engine.selectedGliderId)
                     Node(apply = { nodes.playerWrap = this }) {
                         ModelNode(
                             modelInstance = playerInstance,
                             autoAnimate = false,
-                            scaleToUnits = 1.85f,
+                            scaleToUnits = GlbPipelineSpec.TARGET_HEIGHT_METERS * (playerVisualStyle?.scaleYMultiplier ?: 1f),
                             centerOrigin = Position(x = 0f, y = -1f, z = 0f),
-                            apply = { nodes.playerModelNode = this }
+                            apply = {
+                                nodes.playerModelNode = this
+                                applyCharacterVisualStyle(this, playerVisualStyle)
+                            }
                         )
                         // Visible 3D Weapon + Muzzle Flash Rig
                         Node(apply = { nodes.playerWeapon.root = this }) {
@@ -1084,6 +1110,20 @@ private fun CombatInstancedScene(
             readyInstances == null -> CharacterModelLoadingOverlay(
                 progressFraction = null,
                 modifier = Modifier.align(Alignment.Center)
+            )
+        }
+        val envNotice = mapLoadNotice
+        if (envNotice != null) {
+            Text(
+                text = envNotice,
+                color = Color(0xFFE2E8F0),
+                fontSize = 10.sp,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 6.dp)
+                    .background(Color(0xAA020617), RoundedCornerShape(6.dp))
+                    .padding(horizontal = 8.dp, vertical = 3.dp)
             )
         }
     }

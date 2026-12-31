@@ -36,6 +36,7 @@ import androidx.compose.material.icons.filled.LocalHospital
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -120,6 +121,8 @@ fun CombatScreen(
     var crouching by remember { mutableStateOf(false) }
     var paused by remember { mutableStateOf(false) }
     var showBag by remember { mutableStateOf(false) }
+    var frontLookLocked by remember { mutableStateOf(false) }
+    var draggingEye by remember { mutableStateOf(false) }
 
     fun pushInput() {
         onInputChanged(
@@ -138,6 +141,12 @@ fun CombatScreen(
         val dyaw = -dx * 0.0052f * controlConfig.horizontalSensitivity * gain
         val dpitch = -dy * 0.0042f * controlConfig.verticalSensitivity * gain
         engine.rotateCamera(dyaw, dpitch)
+    }
+
+    fun applyFreeLookDrag(dx: Float, dy: Float) {
+        val dyaw = -dx * 0.0068f * controlConfig.horizontalSensitivity
+        val dpitch = -dy * 0.0048f * controlConfig.verticalSensitivity
+        engine.rotateFreeLook(dyaw, dpitch)
     }
 
     BackHandler {
@@ -463,6 +472,65 @@ fun CombatScreen(
                             onReload = { engine.startReload() },
                             onSwap = { engine.swapWeapon() }
                         )
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .size(42.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(
+                                    if (frontLookLocked || draggingEye) NeonCyan.copy(alpha = 0.28f)
+                                    else VoidBlack.copy(alpha = 0.55f)
+                                )
+                                .border(
+                                    1.dp,
+                                    if (frontLookLocked || draggingEye) NeonCyan else Color.White.copy(alpha = 0.35f),
+                                    RoundedCornerShape(8.dp)
+                                )
+                                .pointerInput(controlConfig.horizontalSensitivity, controlConfig.verticalSensitivity) {
+                                    awaitEachGesture {
+                                        val down = awaitFirstDown(requireUnconsumed = false)
+                                        val pointerId = down.id
+                                        var lastX = down.position.x
+                                        var lastY = down.position.y
+                                        var totalMove = 0f
+                                        draggingEye = false
+                                        down.consume()
+                                        while (true) {
+                                            val event = awaitPointerEvent()
+                                            val change = event.changes.firstOrNull { it.id == pointerId } ?: break
+                                            if (!change.pressed) {
+                                                change.consume()
+                                                break
+                                            }
+                                            val dx = change.position.x - lastX
+                                            val dy = change.position.y - lastY
+                                            totalMove += kotlin.math.hypot(dx, dy)
+                                            if (totalMove > 10f) {
+                                                draggingEye = true
+                                                applyFreeLookDrag(dx, dy)
+                                            }
+                                            lastX = change.position.x
+                                            lastY = change.position.y
+                                            change.consume()
+                                        }
+                                        if (draggingEye) {
+                                            draggingEye = false
+                                            engine.setFreeLookActive(false)
+                                        } else {
+                                            frontLookLocked = engine.toggleFrontCamera()
+                                        }
+                                    }
+                                }
+                                .testTag("combat_freelook_eye_btn")
+                        ) {
+                            Icon(
+                                Icons.Default.Visibility,
+                                contentDescription = if (frontLookLocked) "Volver cámara atrás" else "Cámara libre / frente",
+                                tint = if (frontLookLocked || draggingEye) NeonCyan else Color.White,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
                         IconButton(
                             onClick = {
                                 paused = true
@@ -476,6 +544,17 @@ fun CombatScreen(
                         ) {
                             Icon(Icons.Default.Pause, contentDescription = "Pausa", tint = Color.White)
                         }
+                    }
+                    if (frontLookLocked || draggingEye) {
+                        Text(
+                            text = if (frontLookLocked) "VISTA FRONTAL (MIRA FIJA)" else "CÁMARA LIBRE",
+                            fontSize = 8.sp,
+                            fontWeight = FontWeight.Black,
+                            color = NeonCyan,
+                            modifier = Modifier
+                                .background(VoidBlack.copy(alpha = 0.65f), RoundedCornerShape(4.dp))
+                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                        )
                     }
                 }
             }

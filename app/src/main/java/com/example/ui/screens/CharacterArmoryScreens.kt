@@ -4,7 +4,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -60,12 +60,17 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Remove
 import com.example.R
 import com.example.data.model.AbilityDef
 import com.example.data.model.CharacterId
+import com.example.data.model.CyberRosterCatalog
 import com.example.data.model.EvolutionCatalog
 import com.example.data.model.GameCatalog
 import com.example.data.model.UserProfile
+import com.example.game.CharacterVariantStyles
 import com.example.game.Cyber3DLobbyView
 import com.example.game.Cyber3DWeaponPreview
 import androidx.compose.foundation.Image
@@ -193,14 +198,29 @@ fun CharacterSelectScreen(
             ?: CYBER_AGENT_ROSTER.first().agentId
     }
 
+    val screenCtx = androidx.compose.ui.platform.LocalContext.current
+    val rosterPrefs = remember(screenCtx) {
+        screenCtx.getSharedPreferences("cyberclub_roster_prefs", android.content.Context.MODE_PRIVATE)
+    }
+    var equippedSlotId by remember {
+        mutableStateOf(
+            rosterPrefs.getString("selected_slot_id", null)
+                ?: CyberRosterCatalog.availableGlbOnly.firstOrNull { it.skinId == equippedSkinId }?.slotId
+                ?: CyberRosterCatalog.availableGlbOnly.first().slotId
+        )
+    }
+    var focusedSlotId by remember(equippedSlotId) { mutableStateOf(equippedSlotId) }
+
     var equippedAgentId by remember(initialAgentId) { mutableStateOf(initialAgentId) }
     var focusedAgentId by remember(initialAgentId) { mutableStateOf(initialAgentId) }
     var feedback by remember { mutableStateOf<String?>(null) }
 
-    // Smooth Y-only 360° drag spin with inertia/damping (does not modify GLB loader)
+    // Smooth Y-only 360° drag spin with inertia/damping + pinch zoom (does not modify GLB loader)
     var yaw by remember { mutableFloatStateOf(0f) }
     var yawVelocity by remember { mutableFloatStateOf(0f) }
+    var zoom by remember { mutableFloatStateOf(1.15f) }
     var isDraggingModel by remember { mutableStateOf(false) }
+    var showAllTwenty by remember { mutableStateOf(true) }
 
     LaunchedEffect(isDraggingModel) {
         if (isDraggingModel) return@LaunchedEffect
@@ -221,18 +241,35 @@ fun CharacterSelectScreen(
             .getOrElse { listOf(GameCatalog.DEFAULT_SKIN_ID) }
     }
 
+    val focusedSlot = remember(showAllTwenty, focusedSlotId) {
+        if (showAllTwenty) CyberRosterCatalog.allTwenty.firstOrNull { it.slotId == focusedSlotId } else null
+    }
     val focusedAgent = remember(focusedAgentId) {
         CYBER_AGENT_ROSTER.firstOrNull { it.agentId == focusedAgentId } ?: CYBER_AGENT_ROSTER.first()
     }
-    val focusedCharacter = remember(focusedAgent) { GameCatalog.character(focusedAgent.characterId) }
-    val focusedSkin = remember(focusedAgent) { GameCatalog.skin(focusedAgent.skinId) }
+    val focusedCharacter = remember(focusedSlot, focusedAgent) {
+        GameCatalog.character(focusedSlot?.characterId ?: focusedAgent.characterId)
+    }
+    val focusedSkin = remember(focusedSlot, focusedAgent) {
+        GameCatalog.skin(focusedSlot?.skinId ?: focusedAgent.skinId)
+    }
+    val focusedVisualStyle = remember(focusedSlot, focusedAgent) {
+        if (focusedSlot != null) CharacterVariantStyles.forSlot(focusedSlot.slotId)
+        else CharacterVariantStyles.forSlot(
+            CyberRosterCatalog.availableGlbOnly.firstOrNull { it.skinId == focusedAgent.skinId }?.slotId
+        )
+    }
     val focusedPet = remember(equippedPetId) { EvolutionCatalog.pet(equippedPetId) }
     val weapon = remember(equippedWeaponId) { GameCatalog.weapon(equippedWeaponId) }
 
-    val isFocusedUnlocked = remember(focusedAgent, safeOwnedSkins) {
-        focusedAgent.defaultUnlocked || focusedAgent.skinId in safeOwnedSkins
+    val isFocusedUnlocked = remember(focusedSlot, focusedAgent, safeOwnedSkins) {
+        if (focusedSlot != null) true
+        else focusedAgent.defaultUnlocked || focusedAgent.skinId in safeOwnedSkins
     }
-    val isFocusedEquipped = focusedAgent.agentId == equippedAgentId
+    val isFocusedEquipped = remember(focusedSlot, equippedSlotId, focusedAgent, equippedAgentId) {
+        if (focusedSlot != null) focusedSlot.slotId == equippedSlotId
+        else focusedAgent.agentId == equippedAgentId
+    }
 
     val heroMastery = remember(focusedCharacter, characterWinsMap) {
         EvolutionCatalog.characterMastery(focusedCharacter, UserProfile(characterWinsMap = characterWinsMap))
@@ -281,25 +318,23 @@ fun CharacterSelectScreen(
                 pet = focusedPet,
                 lobbyBgResId = R.drawable.img_lobby_hangar_bg_1798533159597,
                 yawOffset = yaw,
-                zoom = 1.15f,
+                zoom = zoom,
                 rainEnabled = false,
                 showCircularPlatform = true,
+                visualStyle = focusedVisualStyle,
                 modifier = Modifier
                     .fillMaxSize()
                     .pointerInput(Unit) {
-                        detectHorizontalDragGestures(
-                            onDragStart = {
-                                isDraggingModel = true
-                                yawVelocity = 0f
-                            },
-                            onDragEnd = { isDraggingModel = false },
-                            onDragCancel = { isDraggingModel = false },
-                            onHorizontalDrag = { _, dx ->
-                                val delta = dx * 0.011f
-                                yaw += delta
-                                yawVelocity = (delta * 52f).coerceIn(-12f, 12f)
+                        detectTransformGestures { _, pan, gestureZoom, _ ->
+                            isDraggingModel = true
+                            val delta = pan.x * 0.011f
+                            yaw += delta
+                            yawVelocity = (delta * 38f).coerceIn(-12f, 12f)
+                            if (gestureZoom != 1f) {
+                                zoom = (zoom * gestureZoom).coerceIn(0.65f, 1.8f)
                             }
-                        )
+                            isDraggingModel = false
+                        }
                     }
             )
         }
@@ -379,13 +414,108 @@ fun CharacterSelectScreen(
                         .padding(8.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Text(
-                        text = "AGENTES (${CYBER_AGENT_ROSTER.size})",
-                        fontSize = 9.sp,
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = 0.6.sp,
-                        color = TextSecondary
-                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = if (showAllTwenty) "ROSTER (20)" else "GLB REALES (4)",
+                            fontSize = 8.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 0.4.sp,
+                            color = TextSecondary
+                        )
+                        Text(
+                            text = if (showAllTwenty) "SOLO 4 GLB" else "VER 20",
+                            fontSize = 7.5.sp,
+                            fontWeight = FontWeight.Black,
+                            color = NeonCyan,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(4.dp))
+                                .background(VoidBlack.copy(alpha = 0.7f))
+                                .border(0.5.dp, NeonCyan.copy(alpha = 0.7f), RoundedCornerShape(4.dp))
+                                .clickable { showAllTwenty = !showAllTwenty }
+                                .padding(horizontal = 5.dp, vertical = 2.dp)
+                                .testTag("characters_toggle_roster_btn")
+                        )
+                    }
+                    if (showAllTwenty) {
+                        LazyVerticalGrid(
+                            columns = GridCells.Fixed(2),
+                            modifier = Modifier.fillMaxWidth().weight(1f),
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            verticalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            gridItems(CyberRosterCatalog.sortedByRarity, key = { it.slotId }) { slot ->
+                                val rarityColor = Color(slot.rarity.colorHex)
+                                val isSlotFocused = slot.slotId == focusedSlotId
+                                val isSlotEquipped = slot.slotId == equippedSlotId
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(7.dp))
+                                        .background(if (isSlotFocused) MatteSurfaceSolid else VoidBlack.copy(alpha = 0.6f))
+                                        .border(
+                                            1.dp,
+                                            when {
+                                                isSlotFocused -> AccentPurpleA855
+                                                isSlotEquipped -> HoloGreen
+                                                slot.glbAvailable -> rarityColor
+                                                else -> Color(slot.accentColorHex).copy(alpha = 0.55f)
+                                            },
+                                            RoundedCornerShape(7.dp)
+                                        )
+                                        .clickable {
+                                            focusedSlotId = slot.slotId
+                                            CYBER_AGENT_ROSTER.firstOrNull { it.skinId == slot.skinId }?.let {
+                                                focusedAgentId = it.agentId
+                                            }
+                                        }
+                                        .padding(6.dp)
+                                        .testTag("roster_slot_${slot.slotId}"),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(3.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(28.dp)
+                                            .clip(CircleShape)
+                                            .background(Color(slot.accentColorHex).copy(alpha = 0.25f))
+                                            .border(1.dp, rarityColor, CircleShape),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        if (slot.portraitResName == "cyberclub_app_icon_1798649688161") {
+                                            Image(
+                                                painter = painterResource(id = R.drawable.cyberclub_app_icon_1798649688161),
+                                                contentDescription = slot.displayName,
+                                                contentScale = ContentScale.Crop,
+                                                modifier = Modifier.fillMaxSize().clip(CircleShape)
+                                            )
+                                        } else {
+                                            Text(slot.displayName.take(2).uppercase(), fontSize = 9.sp, fontWeight = FontWeight.Black, color = TextPrimary)
+                                        }
+                                    }
+                                    Text(slot.displayName, fontSize = 8.5.sp, fontWeight = FontWeight.Bold, color = TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(
+                                        when {
+                                            isSlotEquipped -> "EQUIPADO"
+                                            slot.glbAvailable -> "${slot.rarityLabel} · GLB"
+                                            else -> "${slot.rarityLabel} · VAR."
+                                        },
+                                        fontSize = 6.2.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = when {
+                                            isSlotEquipped -> HoloGreen
+                                            slot.glbAvailable -> rarityColor
+                                            else -> NeonCyan
+                                        },
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                        }
+                    } else {
                     LazyVerticalGrid(
                         columns = GridCells.Fixed(2),
                         modifier = Modifier.fillMaxWidth().weight(1f),
@@ -464,9 +594,30 @@ fun CharacterSelectScreen(
                             }
                         }
                     }
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(VoidBlack.copy(alpha = 0.65f))
+                            .padding(horizontal = 4.dp, vertical = 2.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        IconButton(onClick = { zoom = (zoom - 0.15f).coerceIn(0.65f, 1.8f) }, modifier = Modifier.testTag("characters_zoom_out_btn")) {
+                            Icon(Icons.Default.Remove, contentDescription = "Alejar", tint = TextPrimary, modifier = Modifier.size(16.dp))
+                        }
+                        Text("${(zoom * 100).toInt()}%", fontSize = 9.sp, fontWeight = FontWeight.Bold, color = NeonCyan)
+                        IconButton(onClick = { zoom = (zoom + 0.15f).coerceIn(0.65f, 1.8f) }, modifier = Modifier.testTag("characters_zoom_in_btn")) {
+                            Icon(Icons.Default.Add, contentDescription = "Acercar", tint = TextPrimary, modifier = Modifier.size(16.dp))
+                        }
+                        IconButton(onClick = { yaw = 0f; yawVelocity = 0f; zoom = 1.15f }, modifier = Modifier.testTag("characters_zoom_reset_btn")) {
+                            Icon(Icons.Default.Refresh, contentDescription = "Restablecer", tint = TextSecondary, modifier = Modifier.size(15.dp))
+                        }
+                    }
                     Text(
-                        text = "Arrastra al centro para girar 360°",
-                        fontSize = 8.sp,
+                        text = "Arrastra o pellizca para 360° + zoom",
+                        fontSize = 7.5.sp,
                         color = TextSecondary,
                         textAlign = TextAlign.Center,
                         modifier = Modifier.fillMaxWidth()
@@ -497,34 +648,42 @@ fun CharacterSelectScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                text = focusedAgent.displayName,
+                                text = focusedSlot?.displayName ?: focusedAgent.displayName,
                                 fontSize = 17.sp,
                                 fontWeight = FontWeight.Black,
                                 color = TextPrimary
                             )
                             Text(
-                                text = focusedAgent.rarityLabel,
+                                text = focusedSlot?.rarityLabel ?: focusedAgent.rarityLabel,
                                 fontSize = 8.5.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = Color(focusedAgent.rarityColorHex),
+                                color = Color(focusedSlot?.rarity?.colorHex ?: focusedAgent.rarityColorHex),
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(4.dp))
                                     .background(MatteSurfaceSolid)
-                                    .border(1.dp, Color(focusedAgent.rarityColorHex).copy(alpha = 0.7f), RoundedCornerShape(4.dp))
+                                    .border(1.dp, Color(focusedSlot?.rarity?.colorHex ?: focusedAgent.rarityColorHex).copy(alpha = 0.7f), RoundedCornerShape(4.dp))
                                     .padding(horizontal = 6.dp, vertical = 2.dp)
                             )
                         }
 
                         Text(
-                            text = "${focusedAgent.roleLabel} · Maestría ${heroMastery.tierLabel} (${heroMastery.wins}/${heroMastery.nextTierWins})",
+                            text = "${focusedSlot?.roleLabel ?: focusedAgent.roleLabel} · Maestría ${heroMastery.tierLabel} (${heroMastery.wins}/${heroMastery.nextTierWins})",
                             fontSize = 9.5.sp,
                             color = TextSecondary
                         )
                         Text(
-                            text = focusedAgent.description,
+                            text = focusedSlot?.description ?: focusedAgent.description,
                             fontSize = 10.sp,
                             color = TextPrimary
                         )
+                        if (focusedSlot != null) {
+                            Text(
+                                text = if (focusedSlot.glbAvailable) "GLB original: ${focusedSlot.baseGlbFileName} · 11 clips"
+                                else "Base GLB: ${focusedSlot.baseGlbFileName} (11 clips) · ${focusedSlot.appearanceNote}",
+                                fontSize = 8.2.sp,
+                                color = if (focusedSlot.glbAvailable) HoloGreen else NeonCyan
+                            )
+                        }
 
                         AbilityCard("PRINCIPAL", focusedCharacter.primaryAbility, AccentPurpleA855, Icons.Default.AutoAwesome)
                         AbilityCard("SECUNDARIA", focusedCharacter.secondaryAbility, AccentPurple9333, Icons.Default.Bolt)
@@ -550,6 +709,22 @@ fun CharacterSelectScreen(
                     // Único botón amarillo #facc15: EQUIPAR (actualiza equippedAgentId + dispara único callback onEquipAgent)
                     Button(
                         onClick = {
+                            val activeSlot = focusedSlot
+                            if (activeSlot != null) {
+                                equippedSlotId = activeSlot.slotId
+                                rosterPrefs.edit().putString("selected_slot_id", activeSlot.slotId).apply()
+                                onEquip(activeSlot.characterId)
+                                onEquipSkin(activeSlot.skinId)
+                                CYBER_AGENT_ROSTER.firstOrNull { it.skinId == activeSlot.skinId }?.let {
+                                    equippedAgentId = it.agentId
+                                }
+                                feedback = if (activeSlot.glbAvailable) {
+                                    "${activeSlot.displayName} equipado (GLB original)."
+                                } else {
+                                    "${activeSlot.displayName} equipado (variante sobre ${activeSlot.baseGlbFileName})."
+                                }
+                                return@Button
+                            }
                             if (!isFocusedUnlocked) {
                                 feedback = "${focusedAgent.displayName} está bloqueado."
                                 return@Button
@@ -629,13 +804,33 @@ fun ArmoryScreen(
 ) {
     BackHandler { onBack() }
     var focusedId by remember { mutableStateOf(equippedWeaponId) }
-    val focused = remember(focusedId, equippedAttachments) {
+    var inspectYaw by remember(focusedId) { mutableFloatStateOf(0f) }
+    var inspectPitch by remember(focusedId) { mutableFloatStateOf(0f) }
+    var inspectZoom by remember(focusedId) { mutableFloatStateOf(1.05f) }
+    var autoRotate by remember { mutableStateOf(true) }
+    var selectedFinishColor by remember(focusedId) { mutableStateOf<Long?>(null) }
+
+    val baseFocused = remember(focusedId, equippedAttachments) {
         GameCatalog.applyAttachments(GameCatalog.weapon(focusedId), equippedAttachments)
     }
-    val mastery = remember(focused, weaponKillsMap) {
-        EvolutionCatalog.weaponMastery(focused, UserProfile(weaponKillsMap = weaponKillsMap))
+    val focused = remember(baseFocused, selectedFinishColor) {
+        val overrideColor = selectedFinishColor
+        if (overrideColor != null) baseFocused.copy(accentColor = overrideColor) else baseFocused
+    }
+    val mastery = remember(baseFocused, weaponKillsMap) {
+        EvolutionCatalog.weaponMastery(baseFocused, UserProfile(weaponKillsMap = weaponKillsMap))
     }
     val isOwned = ownedWeapons.isEmpty() || ownedWeapons.contains(focused.id) || focused.id == "pulse_pistol"
+    val weaponFinishes = remember {
+        listOf(
+            "Base" to null,
+            "Cian" to 0xFF00E5FFL,
+            "Carmesí" to 0xFFF43F5EL,
+            "Oro" to 0xFFFACC15L,
+            "Púrpura" to 0xFFA855F7L,
+            "Esmeralda" to 0xFF10B981L
+        )
+    }
 
     Column(
         modifier = Modifier
@@ -716,14 +911,146 @@ fun ArmoryScreen(
                     .fillMaxHeight()
                     .clip(CutCornerShape(topStart = 12.dp, bottomEnd = 12.dp))
                     .border(1.dp, Color(focused.accentColor).copy(alpha = 0.55f), CutCornerShape(topStart = 12.dp, bottomEnd = 12.dp))
+                    .pointerInput(focusedId) {
+                        detectTransformGestures { _, pan, gestureZoom, _ ->
+                            autoRotate = false
+                            inspectYaw += pan.x * 0.014f
+                            inspectPitch = (inspectPitch + pan.y * 0.008f).coerceIn(-0.85f, 0.85f)
+                            if (gestureZoom != 1f) {
+                                inspectZoom = (inspectZoom * gestureZoom).coerceIn(0.65f, 2.0f)
+                            }
+                        }
+                    }
             ) {
-                Cyber3DWeaponPreview(weapon = focused, modifier = Modifier.fillMaxSize())
-                Text(
-                    text = "${focused.category.label.uppercase()} · ${focused.name}",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = Color(focused.accentColor),
-                    modifier = Modifier.align(Alignment.TopStart).padding(12.dp)
+                Cyber3DWeaponPreview(
+                    weapon = focused,
+                    yawOffset = inspectYaw,
+                    pitchOffset = inspectPitch,
+                    zoom = inspectZoom,
+                    autoRotate = autoRotate,
+                    modifier = Modifier.fillMaxSize()
                 )
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .fillMaxWidth()
+                        .padding(10.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "${focused.category.label.uppercase()} · ${focused.name}",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = Color(focused.accentColor)
+                    )
+                    Text(
+                        text = "360° + ZOOM",
+                        fontSize = 8.sp,
+                        fontWeight = FontWeight.Black,
+                        color = NeonCyan,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(VoidBlack.copy(alpha = 0.72f))
+                            .border(0.5.dp, NeonCyan.copy(alpha = 0.7f), RoundedCornerShape(4.dp))
+                            .padding(horizontal = 6.dp, vertical = 3.dp)
+                    )
+                }
+
+                // Bottom 360° inspection controls + weapon skin/finish swatches
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .background(VoidBlack.copy(alpha = 0.74f))
+                        .padding(horizontal = 8.dp, vertical = 6.dp),
+                    verticalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("SKIN:", fontSize = 7.5.sp, fontWeight = FontWeight.Black, color = TextSecondary)
+                        weaponFinishes.forEach { (label, hex) ->
+                            val selected = selectedFinishColor == hex
+                            val swatch = if (hex != null) Color(hex) else Color(baseFocused.accentColor)
+                            Row(
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .clip(RoundedCornerShape(4.dp))
+                                    .background(if (selected) swatch.copy(alpha = 0.28f) else MatteSurfaceDark)
+                                    .border(1.dp, if (selected) swatch else MatteBorderSubtle, RoundedCornerShape(4.dp))
+                                    .clickable { selectedFinishColor = hex }
+                                    .padding(horizontal = 6.dp, vertical = 3.dp)
+                                    .testTag("weapon_skin_${label.lowercase()}"),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(8.dp)
+                                        .clip(CircleShape)
+                                        .background(swatch)
+                                )
+                                Text(label, fontSize = 7.5.sp, fontWeight = FontWeight.Bold, color = if (selected) TextPrimary else TextSecondary)
+                            }
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            IconButton(
+                                onClick = { inspectZoom = (inspectZoom - 0.15f).coerceIn(0.65f, 2.0f) },
+                                modifier = Modifier.testTag("weapon_zoom_out_btn")
+                            ) {
+                                Icon(Icons.Default.Remove, contentDescription = "Alejar arma", tint = TextPrimary, modifier = Modifier.size(16.dp))
+                            }
+                            Text("${(inspectZoom * 100).toInt()}%", fontSize = 9.sp, fontWeight = FontWeight.Bold, color = NeonCyan)
+                            IconButton(
+                                onClick = { inspectZoom = (inspectZoom + 0.15f).coerceIn(0.65f, 2.0f) },
+                                modifier = Modifier.testTag("weapon_zoom_in_btn")
+                            ) {
+                                Icon(Icons.Default.Add, contentDescription = "Acercar arma", tint = TextPrimary, modifier = Modifier.size(16.dp))
+                            }
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Box(
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .clip(RoundedCornerShape(4.dp))
+                                    .background(if (autoRotate) AccentPurpleA855 else MatteSurfaceDark)
+                                    .border(1.dp, if (autoRotate) AccentPurpleA855 else MatteBorderSubtle, RoundedCornerShape(4.dp))
+                                    .clickable { autoRotate = !autoRotate }
+                                    .padding(horizontal = 7.dp, vertical = 4.dp)
+                                    .testTag("weapon_autorotate_btn")
+                            ) {
+                                Text(
+                                    if (autoRotate) "AUTO: ON" else "AUTO: OFF",
+                                    fontSize = 7.5.sp,
+                                    fontWeight = FontWeight.Black,
+                                    color = if (autoRotate) VoidBlack else TextPrimary
+                                )
+                            }
+                            IconButton(
+                                onClick = {
+                                    inspectYaw = 0f
+                                    inspectPitch = 0f
+                                    inspectZoom = 1.05f
+                                    autoRotate = true
+                                },
+                                modifier = Modifier.testTag("weapon_reset_btn")
+                            ) {
+                                Icon(Icons.Default.Refresh, contentDescription = "Restablecer vista", tint = TextSecondary, modifier = Modifier.size(16.dp))
+                            }
+                        }
+                    }
+                }
             }
 
             Surface(

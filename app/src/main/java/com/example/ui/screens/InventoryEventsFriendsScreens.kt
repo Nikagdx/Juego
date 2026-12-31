@@ -954,6 +954,12 @@ fun EventsScreen(
     }
 }
 
+private enum class FriendsTab(val label: String) {
+    ACCEPTED("ACEPTADOS"),
+    DISCOVER("DESCUBRIR"),
+    REQUESTS("SOLICITUDES")
+}
+
 @Composable
 fun FriendsRoadmapScreen(
     friends: List<FriendEntry>,
@@ -967,11 +973,31 @@ fun FriendsRoadmapScreen(
     duoPartner: DuoPartner? = null,
     onInviteFriendToDuo: (FriendEntry, (String) -> Unit) -> Unit = { _, _ -> },
     onAcceptInvite: (MatchInvite, (String) -> Unit) -> Unit = { _, _ -> },
-    onDeclineInvite: (MatchInvite, (String) -> Unit) -> Unit = { _, _ -> }
+    onDeclineInvite: (MatchInvite, (String) -> Unit) -> Unit = { _, _ -> },
+    discoverHasMore: Boolean = false,
+    discoverLoading: Boolean = false,
+    onLoadMoreDiscover: () -> Unit = {},
+    onDeclineOrCancelFriend: (String) -> Unit = onRemoveFriend,
+    onInspectPlayer: (PlayerDirectoryEntry) -> Unit = {},
+    onInspectFriend: (FriendEntry) -> Unit = {}
 ) {
     BackHandler { onBack() }
+    var activeTab by remember { mutableStateOf(FriendsTab.ACCEPTED) }
     var query by remember { mutableStateOf("") }
     var feedback by remember { mutableStateOf<String?>(null) }
+
+    val acceptedFriends = remember(friends) { friends.filter { it.isAccepted } }
+    val incomingRequests = remember(friends) { friends.filter { it.isIncomingPending } }
+    val outgoingRequests = remember(friends) { friends.filter { it.isOutgoingPending } }
+    val totalRequestCount = incomingRequests.size + outgoingRequests.size + pendingInvites.size
+    val acceptedUids = remember(acceptedFriends) { acceptedFriends.map { it.friendUid }.toSet() }
+    val pendingUids = remember(friends) { friends.filter { !it.isAccepted }.map { it.friendUid }.toSet() }
+
+    LaunchedEffect(activeTab) {
+        if (activeTab == FriendsTab.DISCOVER && searchResults.isEmpty()) {
+            onSearch("")
+        }
+    }
 
     Column(
         modifier = Modifier
@@ -980,171 +1006,327 @@ fun FriendsRoadmapScreen(
             .windowInsetsPadding(WindowInsets.safeDrawing)
             .padding(14.dp)
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            IconButton(onClick = onBack, modifier = Modifier.clip(CutCornerShape(6.dp)).background(PanelGlass).testTag("back_button")) {
-                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Volver", tint = NeonCyan)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                IconButton(onClick = onBack, modifier = Modifier.clip(CutCornerShape(6.dp)).background(PanelGlass).testTag("back_button")) {
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Volver", tint = NeonCyan)
+                }
+                Text("AMIGOS Y COMUNIDAD", style = MaterialTheme.typography.titleLarge, color = HoloGreen, fontWeight = FontWeight.Black)
             }
-            Text("AMIGOS Y COMUNIDAD", style = MaterialTheme.typography.headlineMedium, color = HoloGreen)
+            // 3 Tabs: ACEPTADOS | DESCUBRIR | SOLICITUDES
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                FriendsTab.entries.forEach { tab ->
+                    val count = when (tab) {
+                        FriendsTab.ACCEPTED -> acceptedFriends.size
+                        FriendsTab.DISCOVER -> searchResults.size
+                        FriendsTab.REQUESTS -> totalRequestCount
+                    }
+                    val active = tab == activeTab
+                    Box(
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(if (active) AccentPurpleA855 else MatteSurfaceDark)
+                            .border(
+                                1.dp,
+                                when {
+                                    active -> AccentPurpleA855
+                                    tab == FriendsTab.REQUESTS && totalRequestCount > 0 -> WarmGold
+                                    else -> MatteBorderSubtle
+                                },
+                                RoundedCornerShape(6.dp)
+                            )
+                            .clickable { activeTab = tab }
+                            .padding(horizontal = 10.dp, vertical = 6.dp)
+                            .testTag("friends_tab_${tab.name.lowercase()}"),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            "${tab.label} ($count)",
+                            fontSize = 9.sp,
+                            fontWeight = FontWeight.Black,
+                            color = if (active) VoidBlack else TextPrimary
+                        )
+                    }
+                }
+            }
         }
         if (!feedback.isNullOrBlank()) {
             Spacer(Modifier.height(4.dp))
-            Text(feedback!!, color = HoloGreen, style = MaterialTheme.typography.labelSmall)
+            Text(feedback!!, color = WarmGold, style = MaterialTheme.typography.labelSmall)
         }
         Spacer(Modifier.height(8.dp))
-        Row(modifier = Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            // Left: My Friends & Pending Requests
-            Surface(
-                color = PanelGlass,
-                shape = CutCornerShape(topStart = 12.dp, bottomEnd = 12.dp),
-                modifier = Modifier.weight(1f).border(1.dp, HoloGreen, CutCornerShape(topStart = 12.dp, bottomEnd = 12.dp))
-            ) {
-                LazyColumn(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (pendingInvites.isNotEmpty()) {
+
+        Surface(
+            color = PanelGlass,
+            shape = CutCornerShape(topStart = 12.dp, bottomEnd = 12.dp),
+            modifier = Modifier
+                .fillMaxSize()
+                .border(1.dp, NeonCyan.copy(alpha = 0.65f), CutCornerShape(topStart = 12.dp, bottomEnd = 12.dp))
+        ) {
+            when (activeTab) {
+                FriendsTab.ACCEPTED -> {
+                    LazyColumn(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         item {
-                            Text("INVITACIONES A DÚO (${pendingInvites.size})", style = MaterialTheme.typography.labelLarge, color = WarmGold)
-                        }
-                        items(pendingInvites, key = { it.id.ifBlank { it.fromUid } }) { inv ->
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .background(VoidBlack.copy(alpha = 0.72f), RoundedCornerShape(8.dp))
-                                    .border(1.dp, WarmGold.copy(alpha = 0.75f), RoundedCornerShape(8.dp))
-                                    .padding(8.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(inv.fromName, color = TextPrimary, fontWeight = FontWeight.Bold)
-                                    Text("${inv.mode} · ${inv.teamSize}", color = WarmGold, style = MaterialTheme.typography.labelSmall)
-                                }
-                                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    Button(
-                                        onClick = { onAcceptInvite(inv) { msg -> feedback = msg } },
-                                        colors = ButtonDefaults.buttonColors(containerColor = HoloGreen, contentColor = VoidBlack),
-                                        modifier = Modifier.minimumInteractiveComponentSize()
-                                    ) { Text("ACEPTAR") }
-                                    Button(
-                                        onClick = { onDeclineInvite(inv) { msg -> feedback = msg } },
-                                        colors = ButtonDefaults.buttonColors(containerColor = NeonMagenta, contentColor = Color.White),
-                                        modifier = Modifier.minimumInteractiveComponentSize()
-                                    ) { Text("NO") }
-                                }
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Icon(Icons.Default.Groups, contentDescription = null, tint = HoloGreen)
+                                Text("AMIGOS ACEPTADOS (${acceptedFriends.size})", style = MaterialTheme.typography.labelLarge, color = HoloGreen)
                             }
                         }
-                    }
-                    item {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Icon(Icons.Default.Groups, contentDescription = null, tint = HoloGreen)
-                            Text("MIS AMIGOS (${friends.size})", style = MaterialTheme.typography.labelLarge, color = HoloGreen)
-                        }
-                    }
-                    if (friends.isEmpty()) {
-                        item { Text("Aún no tienes amigos agregados. Busca jugadores a la derecha.", color = TextSecondary, style = MaterialTheme.typography.bodySmall) }
-                    } else {
-                        items(friends, key = { it.friendUid }) { f ->
-                            val isPartner = duoPartner?.uid == f.friendUid
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .background(VoidBlack.copy(alpha = 0.6f), RoundedCornerShape(8.dp))
-                                    .padding(8.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
+                        if (acceptedFriends.isEmpty()) {
+                            item {
+                                Text(
+                                    "Aún no tienes amigos aceptados. Usa la pestaña DESCUBRIR para encontrar jugadores de CYBERCLUB.",
+                                    color = TextSecondary,
+                                    style = MaterialTheme.typography.bodySmall
+                                )
+                            }
+                        } else {
+                            items(acceptedFriends, key = { it.friendUid.ifBlank { it.id } }) { f ->
+                                val isPartner = duoPartner?.uid == f.friendUid
                                 Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    modifier = Modifier.weight(1f)
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .background(VoidBlack.copy(alpha = 0.62f), RoundedCornerShape(8.dp))
+                                        .border(1.dp, if (isPartner) HoloGreen.copy(alpha = 0.7f) else MatteBorderSubtle, RoundedCornerShape(8.dp))
+                                        .clickable { onInspectFriend(f) }
+                                        .padding(10.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(10.dp)
-                                            .clip(CircleShape)
-                                            .background(if (f.status == "PENDING") WarmGold else HoloGreen)
-                                    )
-                                    Column {
-                                        Text(f.displayName, color = TextPrimary, fontWeight = FontWeight.Bold)
-                                        Text(
-                                            "${f.playerCode} · ${when { isPartner -> "En tu equipo Dúo"; f.status == "PENDING" -> "Solicitud pendiente"; else -> "Conectado" }}",
-                                            color = if (isPartner) HoloGreen else TextSecondary,
-                                            style = MaterialTheme.typography.labelSmall
-                                        )
-                                    }
-                                }
-                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    if (f.status == "PENDING") {
-                                        IconButton(onClick = { onAcceptFriend(f.friendUid) }) {
-                                            Icon(Icons.Default.Check, contentDescription = "Aceptar", tint = HoloGreen)
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Box(modifier = Modifier.size(10.dp).clip(CircleShape).background(HoloGreen))
+                                        Column {
+                                            Text(f.displayName, color = TextPrimary, fontWeight = FontWeight.Bold)
+                                            Text(
+                                                "${f.playerCode} · ${if (isPartner) "En tu equipo Dúo" else "Toca para inspeccionar perfil 3D"}",
+                                                color = if (isPartner) HoloGreen else TextSecondary,
+                                                style = MaterialTheme.typography.labelSmall
+                                            )
                                         }
-                                    } else if (!isPartner) {
+                                    }
+                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                         Button(
-                                            onClick = { onInviteFriendToDuo(f) { msg -> feedback = msg } },
-                                            colors = ButtonDefaults.buttonColors(containerColor = NeonCyan, contentColor = VoidBlack),
-                                            modifier = Modifier.minimumInteractiveComponentSize().testTag("friends_invite_duo_${f.friendUid}")
-                                        ) {
-                                            Text("DÚO")
+                                            onClick = { onInspectFriend(f) },
+                                            colors = ButtonDefaults.buttonColors(containerColor = MatteSurfaceSolid, contentColor = NeonCyan),
+                                            modifier = Modifier.minimumInteractiveComponentSize().testTag("friends_profile_${f.friendUid}")
+                                        ) { Text("PERFIL", fontSize = 9.sp, fontWeight = FontWeight.Bold) }
+                                        if (!isPartner) {
+                                            Button(
+                                                onClick = { onInviteFriendToDuo(f) { msg -> feedback = msg } },
+                                                colors = ButtonDefaults.buttonColors(containerColor = CtaYellowClean, contentColor = VoidBlack),
+                                                modifier = Modifier.minimumInteractiveComponentSize().testTag("friends_invite_duo_${f.friendUid}")
+                                            ) { Text("DÚO", fontSize = 9.sp, fontWeight = FontWeight.Black) }
                                         }
-                                    }
-                                    IconButton(onClick = { onRemoveFriend(f.friendUid) }) {
-                                        Icon(Icons.Default.Delete, contentDescription = "Eliminar", tint = NeonMagenta)
+                                        IconButton(onClick = { onRemoveFriend(f.friendUid) }) {
+                                            Icon(Icons.Default.Delete, contentDescription = "Eliminar amigo", tint = NeonMagenta)
+                                        }
                                     }
                                 }
                             }
                         }
                     }
                 }
-            }
 
-            // Right: Search Players + Roadmap transparency
-            Surface(
-                color = PanelGlass,
-                shape = CutCornerShape(topStart = 12.dp, bottomEnd = 12.dp),
-                modifier = Modifier.weight(1.25f).border(1.dp, NeonCyan.copy(alpha = 0.7f), CutCornerShape(topStart = 12.dp, bottomEnd = 12.dp))
-            ) {
-                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        OutlinedTextField(
-                            value = query,
-                            onValueChange = { query = it },
-                            placeholder = { Text("Buscar por nombre o ID") },
-                            singleLine = true,
-                            leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
-                            modifier = Modifier.weight(1f)
-                        )
-                        Button(
-                            onClick = { onSearch(query) },
-                            colors = ButtonDefaults.buttonColors(containerColor = NeonCyan, contentColor = VoidBlack)
-                        ) {
-                            Text("BUSCAR")
+                FriendsTab.DISCOVER -> {
+                    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedTextField(
+                                value = query,
+                                onValueChange = { query = it },
+                                placeholder = { Text("Buscar por nombre o ID público (CC-XXXX)") },
+                                singleLine = true,
+                                leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                                modifier = Modifier.weight(1f).testTag("discover_search_input")
+                            )
+                            Button(
+                                onClick = { onSearch(query) },
+                                colors = ButtonDefaults.buttonColors(containerColor = NeonCyan, contentColor = VoidBlack),
+                                modifier = Modifier.minimumInteractiveComponentSize().testTag("discover_search_btn")
+                            ) { Text("BUSCAR", fontWeight = FontWeight.Black) }
                         }
-                    }
-                    LazyColumn(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        items(searchResults, key = { it.userId }) { entry ->
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .background(VoidBlack.copy(alpha = 0.6f), RoundedCornerShape(8.dp))
-                                    .padding(8.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Column {
-                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                        Text(entry.displayName, color = TextPrimary)
-                                        BadgeRow(entry.badgeEnums, compact = true)
-                                    }
-                                    Text("${entry.playerCode} · ${entry.wins}W / ${entry.kills}K", color = TextSecondary, style = MaterialTheme.typography.labelSmall)
+                        LazyColumn(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            if (searchResults.isEmpty() && !discoverLoading) {
+                                item {
+                                    Text(
+                                        "No se encontraron jugadores visibles en el directorio. Pulsa BUSCAR (requiere Google Sign-In).",
+                                        color = TextSecondary,
+                                        style = MaterialTheme.typography.bodySmall
+                                    )
                                 }
-                                Button(
-                                    onClick = { onAddFriend(entry) { feedback = it } },
-                                    colors = ButtonDefaults.buttonColors(containerColor = HoloGreen, contentColor = VoidBlack)
+                            }
+                            items(searchResults, key = { it.userId.ifBlank { it.id } }) { entry ->
+                                val alreadyFriend = entry.userId in acceptedUids
+                                val alreadyPending = entry.userId in pendingUids
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .background(VoidBlack.copy(alpha = 0.62f), RoundedCornerShape(8.dp))
+                                        .border(1.dp, MatteBorderSubtle, RoundedCornerShape(8.dp))
+                                        .clickable { onInspectPlayer(entry) }
+                                        .padding(10.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Icon(Icons.Default.PersonAdd, contentDescription = null, modifier = Modifier.size(16.dp))
-                                    Spacer(Modifier.width(4.dp))
-                                    Text("AGREGAR")
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                            Text(entry.displayName.ifBlank { "Jugador" }, color = TextPrimary, fontWeight = FontWeight.Bold)
+                                            BadgeRow(entry.badgeEnums, compact = true)
+                                        }
+                                        Text(
+                                            "${entry.playerCode} · NV.${entry.effectiveLevel} · ${entry.rankTierEnum.label} · ${entry.wins}W / ${entry.kills}K",
+                                            color = TextSecondary,
+                                            style = MaterialTheme.typography.labelSmall
+                                        )
+                                    }
+                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                        Button(
+                                            onClick = { onInspectPlayer(entry) },
+                                            colors = ButtonDefaults.buttonColors(containerColor = MatteSurfaceSolid, contentColor = NeonCyan),
+                                            modifier = Modifier.minimumInteractiveComponentSize().testTag("discover_profile_${entry.userId}")
+                                        ) { Text("PERFIL", fontSize = 9.sp, fontWeight = FontWeight.Bold) }
+                                        when {
+                                            alreadyFriend -> Text("AMIGO", color = HoloGreen, fontSize = 9.5.sp, fontWeight = FontWeight.Black, modifier = Modifier.padding(horizontal = 6.dp))
+                                            alreadyPending -> Text("PENDIENTE", color = WarmGold, fontSize = 9.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 4.dp))
+                                            else -> Button(
+                                                onClick = { onAddFriend(entry) { feedback = it } },
+                                                colors = ButtonDefaults.buttonColors(containerColor = HoloGreen, contentColor = VoidBlack),
+                                                modifier = Modifier.minimumInteractiveComponentSize().testTag("discover_add_${entry.userId}")
+                                            ) {
+                                                Icon(Icons.Default.PersonAdd, contentDescription = null, modifier = Modifier.size(15.dp))
+                                                Spacer(Modifier.width(4.dp))
+                                                Text("AÑADIR", fontSize = 9.sp, fontWeight = FontWeight.Black)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            if (discoverHasMore) {
+                                item {
+                                    Button(
+                                        onClick = onLoadMoreDiscover,
+                                        enabled = !discoverLoading,
+                                        colors = ButtonDefaults.buttonColors(containerColor = MatteSurfaceSolid, contentColor = NeonCyan),
+                                        modifier = Modifier.fillMaxWidth().minimumInteractiveComponentSize().testTag("discover_load_more_btn")
+                                    ) {
+                                        Text(if (discoverLoading) "CARGANDO..." else "CARGAR MÁS JUGADORES", fontWeight = FontWeight.Bold)
+                                    }
                                 }
                             }
                         }
+                    }
+                }
+
+                FriendsTab.REQUESTS -> {
+                    LazyColumn(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (pendingInvites.isNotEmpty()) {
+                            item {
+                                Text("INVITACIONES A DÚO (${pendingInvites.size})", style = MaterialTheme.typography.labelLarge, color = WarmGold)
+                            }
+                            items(pendingInvites, key = { it.id.ifBlank { it.fromUid } }) { inv ->
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .background(VoidBlack.copy(alpha = 0.72f), RoundedCornerShape(8.dp))
+                                        .border(1.dp, WarmGold.copy(alpha = 0.75f), RoundedCornerShape(8.dp))
+                                        .padding(8.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(inv.fromName, color = TextPrimary, fontWeight = FontWeight.Bold)
+                                        Text("${inv.mode} · ${inv.teamSize}", color = WarmGold, style = MaterialTheme.typography.labelSmall)
+                                    }
+                                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        Button(
+                                            onClick = { onAcceptInvite(inv) { msg -> feedback = msg } },
+                                            colors = ButtonDefaults.buttonColors(containerColor = HoloGreen, contentColor = VoidBlack),
+                                            modifier = Modifier.minimumInteractiveComponentSize()
+                                        ) { Text("ACEPTAR") }
+                                        Button(
+                                            onClick = { onDeclineInvite(inv) { msg -> feedback = msg } },
+                                            colors = ButtonDefaults.buttonColors(containerColor = NeonMagenta, contentColor = Color.White),
+                                            modifier = Modifier.minimumInteractiveComponentSize()
+                                        ) { Text("NO") }
+                                    }
+                                }
+                            }
+                        }
+
+                        item {
+                            Text("SOLICITUDES RECIBIDAS (${incomingRequests.size})", style = MaterialTheme.typography.labelLarge, color = HoloGreen)
+                        }
+                        if (incomingRequests.isEmpty()) {
+                            item { Text("No tienes solicitudes recibidas.", color = TextSecondary, style = MaterialTheme.typography.bodySmall) }
+                        } else {
+                            items(incomingRequests, key = { "in_${it.friendUid}" }) { f ->
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .background(VoidBlack.copy(alpha = 0.62f), RoundedCornerShape(8.dp))
+                                        .border(1.dp, HoloGreen.copy(alpha = 0.45f), RoundedCornerShape(8.dp))
+                                        .padding(8.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(f.displayName, color = TextPrimary, fontWeight = FontWeight.Bold)
+                                        Text(f.playerCode, color = TextSecondary, style = MaterialTheme.typography.labelSmall)
+                                    }
+                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        Button(
+                                            onClick = { onAcceptFriend(f.friendUid) },
+                                            colors = ButtonDefaults.buttonColors(containerColor = HoloGreen, contentColor = VoidBlack),
+                                            modifier = Modifier.minimumInteractiveComponentSize()
+                                        ) { Text("ACEPTAR") }
+                                        Button(
+                                            onClick = { onDeclineOrCancelFriend(f.friendUid) },
+                                            colors = ButtonDefaults.buttonColors(containerColor = NeonMagenta, contentColor = Color.White),
+                                            modifier = Modifier.minimumInteractiveComponentSize()
+                                        ) { Text("RECHAZAR") }
+                                    }
+                                }
+                            }
+                        }
+
+                        item {
+                            Spacer(Modifier.height(4.dp))
+                            Text("SOLICITUDES ENVIADAS (${outgoingRequests.size})", style = MaterialTheme.typography.labelLarge, color = NeonCyan)
+                        }
+                        if (outgoingRequests.isEmpty()) {
+                            item { Text("No tienes solicitudes enviadas pendientes.", color = TextSecondary, style = MaterialTheme.typography.bodySmall) }
+                        } else {
+                            items(outgoingRequests, key = { "out_${it.friendUid}" }) { f ->
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .background(VoidBlack.copy(alpha = 0.62f), RoundedCornerShape(8.dp))
+                                        .border(1.dp, MatteBorderSubtle, RoundedCornerShape(8.dp))
+                                        .padding(8.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(f.displayName, color = TextPrimary, fontWeight = FontWeight.Bold)
+                                        Text("${f.playerCode} · Esperando respuesta", color = WarmGold, style = MaterialTheme.typography.labelSmall)
+                                    }
+                                    Button(
+                                        onClick = { onDeclineOrCancelFriend(f.friendUid) },
+                                        colors = ButtonDefaults.buttonColors(containerColor = MatteSurfaceSolid, contentColor = NeonMagenta),
+                                        modifier = Modifier.minimumInteractiveComponentSize()
+                                    ) { Text("CANCELAR") }
+                                }
+                            }
+                        }
+
                         item {
                             Spacer(Modifier.height(6.dp))
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {

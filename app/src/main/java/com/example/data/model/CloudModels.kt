@@ -130,12 +130,20 @@ data class PlayerDirectoryEntry(
     val matchesPlayed: Long = 0L,
     val rankPoints: Long = 100L,
     val clanName: String = "",
+    val selectedCharacterId: String = CharacterId.KAIRO.id,
+    val selectedSkinId: String = GameCatalog.DEFAULT_SKIN_ID,
+    val selectedWeaponId: String = "cyber_ar",
+    val level: Long = 1L,
+    val discoverable: Boolean = true,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
     val roleEnum: PlayerRole get() = if (permanentOwner) PlayerRole.OWNER else PlayerRole.fromRaw(role)
     val displayRoleEnum: PlayerRole get() = if (displayRole.isNotBlank()) PlayerRole.fromRaw(displayRole) else roleEnum
     val badgeEnums: List<BadgeType> get() = BadgeType.normalize(badges)
     val rankTierEnum: RankTier get() = RankTier.fromPoints(rankPoints)
+    val characterEnum: CharacterId get() = CharacterId.fromRaw(selectedCharacterId)
+    val effectiveLevel: Int get() = (1 + (kills / 5) + (wins * 2)).toInt().coerceAtLeast(level.toInt())
+    val winRatePct: Int get() = if (matchesPlayed <= 0L) 0 else ((wins.toFloat() / matchesPlayed.toFloat()) * 100f).toInt().coerceIn(0, 100)
 }
 
 @Keep
@@ -165,9 +173,14 @@ data class FriendEntry(
     val displayName: String = "",
     val playerCode: String = "",
     val status: String = "ACCEPTED",
+    val direction: String = "", // INCOMING | OUTGOING | "" (legacy treated as incoming when PENDING)
     val avatarBase64: String? = null,
     @ServerTimestamp val createdAt: Timestamp? = null
-)
+) {
+    val isAccepted: Boolean get() = status == "ACCEPTED"
+    val isIncomingPending: Boolean get() = status == "PENDING" && direction != "OUTGOING"
+    val isOutgoingPending: Boolean get() = status == "PENDING" && direction == "OUTGOING"
+}
 
 @Keep
 @IgnoreExtraProperties

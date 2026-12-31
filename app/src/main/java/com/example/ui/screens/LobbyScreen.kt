@@ -9,7 +9,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -108,7 +108,9 @@ import com.example.data.model.AppServerConfig
 import com.example.data.model.BotDifficulty
 import com.example.data.model.BrTeamSize
 import com.example.data.model.CharacterId
+import com.example.data.model.CharacterRosterSlot
 import com.example.data.model.ChatMessage
+import com.example.data.model.CyberRosterCatalog
 import com.example.data.model.DuoPartner
 import com.example.data.model.EvolutionCatalog
 import com.example.data.model.FriendEntry
@@ -119,19 +121,33 @@ import com.example.data.model.GraphicsQuality
 import com.example.data.model.MapId
 import com.example.data.model.MatchInvite
 import com.example.data.model.UserProfile
+import com.example.game.BundledCharacterSkinCatalog
+import com.example.game.CharacterVariantStyles
 import com.example.game.Cyber3DLobbyView
 import com.example.game.Cyber3DPreviewController
 import com.example.game.rememberCyber3DPreviewController
+import com.example.ui.components.CharacterInspectOverlay
 import com.example.ui.components.DuoSquadCard
 import com.example.ui.components.IncomingDuoInviteBanner
+import com.example.ui.components.InspectTab
+import com.example.ui.components.LobbyBundledSkinChipBar
+import com.example.ui.components.LobbyBundledSkinPickerDialog
+import com.example.ui.components.LobbyCharacterPortraitPanel
 import com.example.ui.components.LobbyFriendsDrawer
-import com.example.ui.theme.AccentPurple9333
-import com.example.ui.theme.AccentPurpleA855
-import com.example.ui.theme.CtaYellowClean
-import com.example.ui.theme.MatteBorderSubtle
-import com.example.ui.theme.MatteSurfaceDark
-import com.example.ui.theme.MatteSurfaceSolid
+import com.example.ui.components.LobbyLeftHeroActions
+import com.example.ui.theme.InterFamily
+import com.example.ui.theme.LobbyAccentIce
+import com.example.ui.theme.LobbyAmberCta
+import com.example.ui.theme.LobbyAmberCtaDeep
+import com.example.ui.theme.LobbyBorderAccent
+import com.example.ui.theme.LobbyBorderThin
+import com.example.ui.theme.LobbyDarkBase
+import com.example.ui.theme.LobbyPanelDark
+import com.example.ui.theme.LobbyPanelDarkSolid
+import com.example.ui.theme.LobbyPanelSteel
+import com.example.ui.theme.LobbyPanelSteelSolid
 import com.example.ui.theme.NeonCyan
+import com.example.ui.theme.RajdhaniFamily
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
 import com.example.ui.theme.VoidBlack
@@ -196,6 +212,10 @@ fun LobbyScreen(
     onAcceptInvite: (MatchInvite, (String) -> Unit) -> Unit = { _, _ -> },
     onDeclineInvite: (MatchInvite, (String) -> Unit) -> Unit = { _, _ -> },
     onLeaveDuo: () -> Unit = {},
+    equippedGliderId: String = "glider_cyber",
+    onEquipCharacter: (CharacterId) -> Unit = {},
+    onEquipSkin: (String) -> Unit = {},
+    onInspectFriend: (FriendEntry) -> Unit = {},
     previewController: Cyber3DPreviewController = rememberCyber3DPreviewController()
 ) {
     LaunchedEffect(selectedCharacterId) {
@@ -211,9 +231,10 @@ fun LobbyScreen(
     val xpProg = ((profile?.xp ?: 0L) % 300L) / 300f
     val inPreview = LocalInspectionMode.current
 
-    // Rotación suave 360° SOLO en eje Y con inercia/damping (cámara fija)
+    // Rotación suave 360° SOLO en eje Y con inercia/damping + pinch zoom táctil
     var yawOffset by remember { mutableFloatStateOf(0f) }
     var yawVelocity by remember { mutableFloatStateOf(0f) }
+    var heroZoom by remember { mutableFloatStateOf(1.08f) }
     var isDraggingCharacter by remember { mutableStateOf(false) }
 
     LaunchedEffect(isDraggingCharacter) {
@@ -235,9 +256,43 @@ fun LobbyScreen(
     var showBattlePassModal by remember { mutableStateOf(false) }
     var showLuckRoyaleModal by remember { mutableStateOf(false) }
     var showFriendsDrawer by remember { mutableStateOf(false) }
+    var showRosterPanel by remember { mutableStateOf(false) }
+    var showSkinPickerModal by remember { mutableStateOf(false) }
+    var inspectSlot by remember { mutableStateOf<CharacterRosterSlot?>(null) }
+    var inspectInitialTab by remember { mutableStateOf(InspectTab.INFO) }
     var duoFeedback by remember { mutableStateOf<String?>(null) }
     var passModalFeedback by remember { mutableStateOf<String?>(null) }
     val safePass = remember(profile) { resolveBattlePassState(profile) }
+    val lobbyContext = androidx.compose.ui.platform.LocalContext.current
+    val availableBundledSkins = remember(lobbyContext) {
+        BundledCharacterSkinCatalog.loadAvailableFromAssets(lobbyContext)
+    }
+    var selectedBundledSkinFile by remember(lobbyContext, availableBundledSkins) {
+        val saved = BundledCharacterSkinCatalog.getSavedPreviewFile(lobbyContext)
+        mutableStateOf(saved?.takeIf { file -> availableBundledSkins.any { it.fileName == file } })
+    }
+    val rosterPrefs = remember(lobbyContext) {
+        lobbyContext.getSharedPreferences("cyberclub_roster_prefs", android.content.Context.MODE_PRIVATE)
+    }
+    var equippedSlotId by remember {
+        mutableStateOf(
+            rosterPrefs.getString("selected_slot_id", null)
+                ?: CyberRosterCatalog.availableGlbOnly.firstOrNull { it.skinId == selectedSkinId }?.slotId
+                ?: CyberRosterCatalog.availableGlbOnly.first().slotId
+        )
+    }
+    val activeRosterSlot = remember(equippedSlotId, selectedCharacterId, selectedSkinId) {
+        CyberRosterCatalog.allTwenty.firstOrNull { it.slotId == equippedSlotId }
+            ?: CyberRosterCatalog.availableGlbOnly.firstOrNull { it.skinId == selectedSkinId }
+            ?: CyberRosterCatalog.availableGlbOnly.firstOrNull { it.characterId == selectedCharacterId }
+            ?: CyberRosterCatalog.availableGlbOnly.first()
+    }
+    val activeVisualStyle = remember(activeRosterSlot.slotId) {
+        CharacterVariantStyles.forSlot(activeRosterSlot.slotId)
+    }
+    BackHandler(enabled = showSkinPickerModal) {
+        showSkinPickerModal = false
+    }
 
     val avatarBitmap = remember(profile?.avatarBase64) {
         val raw = profile?.avatarBase64 ?: return@remember null
@@ -264,11 +319,11 @@ fun LobbyScreen(
             .fillMaxSize()
             .background(VoidBlack)
     ) {
-        // 1. Hangar oscuro mate + personaje 3D centrado en y=0, cámara bloqueada, giro Y-only 360°
+        // 1. Estación futurista + personaje 3D centrado en y=0, cámara bloqueada, giro Y-only 360°
         if (inPreview) {
             Image(
-                painter = painterResource(id = R.drawable.img_lobby_hangar_bg_1798533159597),
-                contentDescription = "Fondo hangar oscuro",
+                painter = painterResource(id = R.drawable.img_lobby_station_bg_1798743668793),
+                contentDescription = "Fondo estación futurista",
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize()
             )
@@ -284,38 +339,37 @@ fun LobbyScreen(
                 rainEnabled = false,
                 hidePedestalFloor = false,
                 showCircularPlatform = true,
-                zoom = 1.2f,
-                lobbyBgResId = R.drawable.img_lobby_hangar_bg_1798533159597,
+                zoom = heroZoom,
+                visualStyle = activeVisualStyle,
+                overrideBundledGlbFileName = selectedBundledSkinFile,
+                lobbyBgResId = R.drawable.img_lobby_station_bg_1798743668793,
                 modifier = Modifier
                     .fillMaxSize()
                     .pointerInput(Unit) {
-                        detectHorizontalDragGestures(
-                            onDragStart = {
-                                isDraggingCharacter = true
-                                yawVelocity = 0f
-                            },
-                            onDragEnd = { isDraggingCharacter = false },
-                            onDragCancel = { isDraggingCharacter = false },
-                            onHorizontalDrag = { _, dragAmount ->
-                                val delta = dragAmount * 0.011f
-                                yawOffset += delta
-                                yawVelocity = (delta * 52f).coerceIn(-12f, 12f)
+                        detectTransformGestures { _, pan, gestureZoom, _ ->
+                            isDraggingCharacter = true
+                            val delta = pan.x * 0.011f
+                            yawOffset += delta
+                            yawVelocity = (delta * 38f).coerceIn(-12f, 12f)
+                            if (gestureZoom != 1f) {
+                                heroZoom = (heroZoom * gestureZoom).coerceIn(0.8f, 1.75f)
                             }
-                        )
+                            isDraggingCharacter = false
+                        }
                     }
             )
         }
 
-        // Viñeteado suave vertical para lectura limpia
+        // Viñeteado suave en tono acero oscuro (#0F171E) en bordes superior/inferior sin apagar el centro
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .background(
                     Brush.verticalGradient(
-                        0.0f to VoidBlack.copy(alpha = 0.58f),
-                        0.20f to Color.Transparent,
-                        0.76f to Color.Transparent,
-                        1.0f to VoidBlack.copy(alpha = 0.78f)
+                        0.0f to LobbyDarkBase.copy(alpha = 0.50f),
+                        0.18f to Color.Transparent,
+                        0.80f to Color.Transparent,
+                        1.0f to LobbyDarkBase.copy(alpha = 0.72f)
                     )
                 )
         )
@@ -325,34 +379,34 @@ fun LobbyScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .windowInsetsPadding(WindowInsets.safeDrawing)
-                .padding(top = 8.dp, bottom = 8.dp, end = 12.dp)
+                .padding(top = 6.dp, bottom = 4.dp, end = 8.dp)
         ) {
-            // === IZQUIERDA UNIFICADA (perfil + 8dp + Pase de Batalla + columna compacta de 5 ítems con scroll) ===
+            // === IZQUIERDA COMPACTA: Perfil + Pase + Menú lateral + Vestuario/Habilidades/Inspección + Skins ===
             Column(
                 modifier = Modifier
                     .align(Alignment.TopStart)
                     .fillMaxHeight()
-                    .width(180.dp)
-                    .padding(bottom = 8.dp)
+                    .width(152.dp)
+                    .padding(start = 8.dp, bottom = 2.dp),
+                verticalArrangement = Arrangement.spacedBy(5.dp)
             ) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(start = 10.dp)
-                        .clip(RoundedCornerShape(6.dp))
-                        .background(MatteSurfaceDark)
-                        .border(1.dp, MatteBorderSubtle, RoundedCornerShape(6.dp))
+                        .clip(RoundedCornerShape(3.dp))
+                        .background(LobbyPanelDark)
+                        .border(0.8.dp, LobbyBorderThin, RoundedCornerShape(3.dp))
                         .clickable { onNavigate(AppScreen.PROFILE) }
-                        .padding(horizontal = 7.dp, vertical = 5.dp)
+                        .padding(horizontal = 5.dp, vertical = 4.dp)
                         .testTag("lobby_profile_card"),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(34.dp)
-                            .clip(RoundedCornerShape(5.dp))
-                            .background(VoidBlack)
-                            .border(1.dp, AccentPurple9333, RoundedCornerShape(5.dp)),
+                            .size(28.dp)
+                            .clip(RoundedCornerShape(2.dp))
+                            .background(LobbyPanelSteel)
+                            .border(0.8.dp, LobbyBorderAccent, RoundedCornerShape(2.dp)),
                         contentAlignment = Alignment.Center
                     ) {
                         if (avatarBitmap != null) {
@@ -363,24 +417,27 @@ fun LobbyScreen(
                                 modifier = Modifier.fillMaxSize()
                             )
                         } else {
-                            Icon(Icons.Default.Person, contentDescription = null, tint = TextPrimary, modifier = Modifier.size(20.dp))
+                            Icon(Icons.Default.Person, contentDescription = null, tint = TextPrimary, modifier = Modifier.size(16.dp))
                         }
                     }
-                    Spacer(Modifier.width(8.dp))
-                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Spacer(Modifier.width(6.dp))
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
                         Text(
                             profile?.displayName ?: "CyberPilot",
+                            fontFamily = RajdhaniFamily,
                             fontSize = 11.5.sp,
                             fontWeight = FontWeight.Bold,
+                            letterSpacing = 0.3.sp,
                             color = TextPrimary,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
                         Text(
                             "NV.$level · ${(rank?.label ?: "Bronce").uppercase()}",
-                            fontSize = 8.5.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = TextSecondary,
+                            fontFamily = InterFamily,
+                            fontSize = 7.5.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = LobbyAccentIce,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -388,54 +445,88 @@ fun LobbyScreen(
                             progress = { xpProg },
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(2.5.dp)
-                                .clip(RoundedCornerShape(2.dp)),
-                            color = AccentPurpleA855,
-                            trackColor = VoidBlack
+                                .height(2.dp)
+                                .clip(RoundedCornerShape(1.dp)),
+                            color = LobbyAmberCta,
+                            trackColor = LobbyDarkBase
                         )
                     }
                 }
 
-                // Margen mínimo obligatorio de 8dp entre perfil y PASE DE BATALLA
-                Spacer(Modifier.height(8.dp))
-
                 // Botón PASE DE BATALLA -> abre SIEMPRE modal superpuesto con estado seguro
-                Box(modifier = Modifier.fillMaxWidth().padding(start = 10.dp)) {
-                    FreeFireSideTab(
-                        label = "PASE DE BATALLA · NV.${safePass.level}",
-                        icon = Icons.Default.WorkspacePremium,
-                        active = true,
-                        testTag = "lobby_btn_pass",
-                        onClick = { showBattlePassModal = true }
-                    )
-                }
+                FreeFireSideTab(
+                    label = "PASE · NV.${safePass.level}",
+                    icon = Icons.Default.WorkspacePremium,
+                    active = true,
+                    testTag = "lobby_btn_pass",
+                    onClick = { showBattlePassModal = true }
+                )
 
-                Spacer(Modifier.height(8.dp))
-
-                // Columna compacta con SOLO: Tienda, Personajes, Inventario, Misiones y Eventos
+                // Menú lateral compacto con scroll
                 Column(
                     modifier = Modifier
-                        .width(172.dp)
+                        .fillMaxWidth()
                         .weight(1f)
                         .verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                    verticalArrangement = Arrangement.spacedBy(3.dp)
                 ) {
-                    FreeFireSideTab("TIENDA", Icons.Default.ShoppingBag, false, "lobby_btn_shop") {
-                        onNavigate(AppScreen.SHOP)
-                    }
                     FreeFireSideTab("PERSONAJES", Icons.Default.Person, false, "lobby_btn_characters") {
                         onNavigate(AppScreen.CHARACTERS)
+                    }
+                    FreeFireSideTab("ARMAS", Icons.Default.Shield, false, "lobby_btn_armory") {
+                        onNavigate(AppScreen.ARMORY)
                     }
                     FreeFireSideTab("INVENTARIO", Icons.Default.Inventory2, false, "lobby_btn_inventory") {
                         onNavigate(AppScreen.INVENTORY)
                     }
-                    FreeFireSideTab("MISIONES", Icons.Default.TaskAlt, false, "lobby_btn_missions") {
-                        onNavigate(AppScreen.EVENTS)
+                    FreeFireSideTab("AMIGOS", Icons.Default.Groups, false, "lobby_btn_friends_side") {
+                        onNavigate(AppScreen.FRIENDS)
+                    }
+                    FreeFireSideTab("PERFIL", Icons.Default.CheckCircle, false, "lobby_btn_profile_side") {
+                        onNavigate(AppScreen.PROFILE)
+                    }
+                    FreeFireSideTab("ESTADÍSTICAS", Icons.Default.Leaderboard, false, "lobby_btn_stats") {
+                        onNavigate(AppScreen.RANKING)
+                    }
+                    FreeFireSideTab("TIENDA", Icons.Default.ShoppingBag, false, "lobby_btn_shop") {
+                        onNavigate(AppScreen.SHOP)
                     }
                     FreeFireSideTab("EVENTOS", Icons.Default.Event, false, "lobby_btn_events") {
                         onNavigate(AppScreen.EVENTS)
                     }
+                    FreeFireSideTab("MISIONES", Icons.Default.TaskAlt, false, "lobby_btn_missions") {
+                        onNavigate(AppScreen.EVENTS)
+                    }
                 }
+
+                // Acciones del personaje reubicadas debajo del menú lateral (deja el centro libre)
+                LobbyLeftHeroActions(
+                    zoom = heroZoom,
+                    onZoomIn = { heroZoom = (heroZoom + 0.15f).coerceIn(0.8f, 1.75f) },
+                    onZoomOut = { heroZoom = (heroZoom - 0.15f).coerceIn(0.8f, 1.75f) },
+                    onWardrobe = { onNavigate(AppScreen.CHARACTERS) },
+                    onAbilities = {
+                        inspectInitialTab = InspectTab.ABILITIES
+                        inspectSlot = activeRosterSlot
+                    },
+                    onInspect = {
+                        inspectInitialTab = InspectTab.INFO
+                        inspectSlot = activeRosterSlot
+                    }
+                )
+
+                // Selector compacto de skins GLB (13 modelos en assets/models/characters/)
+                LobbyBundledSkinChipBar(
+                    skins = availableBundledSkins,
+                    selectedFileName = selectedBundledSkinFile,
+                    fallbackLabel = activeRosterSlot.displayName,
+                    onSelectFile = { fileName ->
+                        selectedBundledSkinFile = fileName
+                        BundledCharacterSkinCatalog.savePreviewFile(lobbyContext, fileName)
+                        yawOffset = 0f
+                    },
+                    onOpenPicker = { showSkinPickerModal = true }
+                )
             }
 
             // === ARRIBA DERECHA: Cápsulas compactas (monedas/diamantes con +) + amigos, correo, ajustes ===
@@ -465,9 +556,9 @@ fun LobbyScreen(
 
                     Row(
                         modifier = Modifier
-                            .clip(RoundedCornerShape(6.dp))
-                            .background(MatteSurfaceDark)
-                            .border(1.dp, MatteBorderSubtle, RoundedCornerShape(6.dp)),
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(LobbyPanelDark)
+                            .border(1.dp, LobbyBorderThin, RoundedCornerShape(4.dp)),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Box {
@@ -481,7 +572,7 @@ fun LobbyScreen(
                                         .padding(top = 9.dp, end = 9.dp)
                                         .size(8.dp)
                                         .clip(CircleShape)
-                                        .background(WarmGold)
+                                        .background(LobbyAmberCta)
                                 )
                             }
                         }
@@ -496,7 +587,7 @@ fun LobbyScreen(
                                         .padding(top = 10.dp, end = 10.dp)
                                         .size(7.dp)
                                         .clip(CircleShape)
-                                        .background(AccentPurpleA855)
+                                        .background(LobbyAccentIce)
                                 )
                             }
                         }
@@ -506,47 +597,51 @@ fun LobbyScreen(
                     }
                 }
 
-                // Acciones secundarias discretas: Luck Royale, Racha diaria (reubicada fuera de columna izq), Owner/Admin, Invitado, Salir
-                Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
+                // Acciones secundarias compactas y discretas
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
                     Row(
                         modifier = Modifier
                             .minimumInteractiveComponentSize()
-                            .clip(RoundedCornerShape(4.dp))
-                            .background(MatteSurfaceDark)
-                            .border(1.dp, AccentPurpleA855.copy(alpha = 0.75f), RoundedCornerShape(4.dp))
+                            .clip(RoundedCornerShape(3.dp))
+                            .background(LobbyPanelDark)
+                            .border(0.8.dp, LobbyBorderAccent, RoundedCornerShape(3.dp))
                             .clickable { showLuckRoyaleModal = true }
-                            .padding(horizontal = 7.dp, vertical = 4.dp)
+                            .padding(horizontal = 6.dp, vertical = 3.dp)
                             .testTag("lobby_btn_luck_royale"),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        horizontalArrangement = Arrangement.spacedBy(3.dp)
                     ) {
-                        Icon(Icons.Default.Casino, contentDescription = "Luck Royale", tint = AccentPurpleA855, modifier = Modifier.size(12.dp))
+                        Icon(Icons.Default.Casino, contentDescription = "Luck Royale", tint = LobbyAccentIce, modifier = Modifier.size(11.dp))
                         Text(
-                            "LUCK ROYALE",
+                            "ROYALE",
+                            fontFamily = RajdhaniFamily,
                             fontSize = 8.5.sp,
                             color = TextPrimary,
-                            fontWeight = FontWeight.SemiBold,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 0.4.sp,
                             maxLines = 1
                         )
                     }
                     Row(
                         modifier = Modifier
                             .minimumInteractiveComponentSize()
-                            .clip(RoundedCornerShape(4.dp))
-                            .background(MatteSurfaceDark)
-                            .border(1.dp, if (dailyReady) AccentPurpleA855 else MatteBorderSubtle, RoundedCornerShape(4.dp))
+                            .clip(RoundedCornerShape(3.dp))
+                            .background(LobbyPanelDark)
+                            .border(0.8.dp, if (dailyReady) LobbyAmberCta else LobbyBorderThin, RoundedCornerShape(3.dp))
                             .clickable(onClick = onClaimDaily)
-                            .padding(horizontal = 7.dp, vertical = 4.dp)
+                            .padding(horizontal = 6.dp, vertical = 3.dp)
                             .testTag("lobby_btn_daily"),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        horizontalArrangement = Arrangement.spacedBy(3.dp)
                     ) {
-                        Icon(Icons.Default.CardGiftcard, contentDescription = "Racha Diaria", tint = if (dailyReady) AccentPurpleA855 else TextSecondary, modifier = Modifier.size(12.dp))
+                        Icon(Icons.Default.CardGiftcard, contentDescription = "Racha Diaria", tint = if (dailyReady) LobbyAmberCta else TextSecondary, modifier = Modifier.size(11.dp))
                         Text(
                             if (dailyReady) "DIARIO" else "D${profile?.loginStreak ?: 1}",
+                            fontFamily = RajdhaniFamily,
                             fontSize = 8.5.sp,
-                            color = if (dailyReady) TextPrimary else TextSecondary,
-                            fontWeight = FontWeight.SemiBold,
+                            color = if (dailyReady) LobbyAmberCta else TextSecondary,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 0.4.sp,
                             maxLines = 1
                         )
                     }
@@ -554,9 +649,9 @@ fun LobbyScreen(
                         Row(
                             modifier = Modifier
                                 .minimumInteractiveComponentSize()
-                                .clip(RoundedCornerShape(4.dp))
-                                .background(MatteSurfaceDark)
-                                .border(1.dp, AccentPurple9333, RoundedCornerShape(4.dp))
+                                .clip(RoundedCornerShape(3.dp))
+                                .background(LobbyPanelSteel)
+                                .border(1.dp, LobbyBorderAccent, RoundedCornerShape(3.dp))
                                 .clickable { onNavigate(AppScreen.ADMIN_PANEL) }
                                 .padding(horizontal = 7.dp, vertical = 4.dp)
                                 .testTag("lobby_btn_owner"),
@@ -564,7 +659,14 @@ fun LobbyScreen(
                             horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
                             Icon(Icons.Default.AdminPanelSettings, contentDescription = "Panel Admin", tint = TextPrimary, modifier = Modifier.size(12.dp))
-                            Text(if (canAccessOwnerPanel) "OWNER" else "ADMIN", fontSize = 8.5.sp, color = TextPrimary, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                            Text(
+                                if (canAccessOwnerPanel) "OWNER" else "ADMIN",
+                                fontFamily = RajdhaniFamily,
+                                fontSize = 9.sp,
+                                color = TextPrimary,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1
+                            )
                         }
                     }
                     val showLinkGoogle = false
@@ -572,22 +674,22 @@ fun LobbyScreen(
                         Box(
                             modifier = Modifier
                                 .minimumInteractiveComponentSize()
-                                .clip(RoundedCornerShape(4.dp))
-                                .background(MatteSurfaceDark)
-                                .border(1.dp, AccentPurple9333, RoundedCornerShape(4.dp))
+                                .clip(RoundedCornerShape(3.dp))
+                                .background(LobbyPanelSteel)
+                                .border(1.dp, LobbyBorderAccent, RoundedCornerShape(3.dp))
                                 .clickable(onClick = onLinkGoogle)
                                 .padding(horizontal = 8.dp, vertical = 4.dp)
                                 .testTag("lobby_link_google_btn")
                         ) {
-                            Text("VINCULAR GOOGLE", fontSize = 8.5.sp, color = TextPrimary, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                            Text("VINCULAR GOOGLE", fontFamily = RajdhaniFamily, fontSize = 9.sp, color = TextPrimary, fontWeight = FontWeight.Bold, maxLines = 1)
                         }
                     }
                     Row(
                         modifier = Modifier
                             .minimumInteractiveComponentSize()
-                            .clip(RoundedCornerShape(4.dp))
-                            .background(MatteSurfaceDark)
-                            .border(1.dp, MatteBorderSubtle, RoundedCornerShape(4.dp))
+                            .clip(RoundedCornerShape(3.dp))
+                            .background(LobbyPanelDark)
+                            .border(1.dp, LobbyBorderThin, RoundedCornerShape(3.dp))
                             .clickable(onClick = onSignOut)
                             .padding(horizontal = 8.dp, vertical = 4.dp)
                             .testTag("lobby_signout_btn"),
@@ -595,37 +697,69 @@ fun LobbyScreen(
                         horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         Icon(Icons.AutoMirrored.Filled.Logout, contentDescription = "Salir", tint = TextSecondary, modifier = Modifier.size(12.dp))
-                        Text(if (isGuest) "ACCEDER" else "SALIR", fontSize = 8.5.sp, color = TextSecondary, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                        Text(
+                            if (isGuest) "ACCEDER" else "SALIR",
+                            fontFamily = RajdhaniFamily,
+                            fontSize = 9.sp,
+                            color = TextSecondary,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 0.5.sp,
+                            maxLines = 1
+                        )
                     }
                 }
 
                 if (statusBanner != null) {
                     Box(
                         modifier = Modifier
-                            .clip(RoundedCornerShape(5.dp))
-                            .background(MatteSurfaceSolid)
-                            .border(1.dp, AccentPurple9333, RoundedCornerShape(5.dp))
+                            .clip(RoundedCornerShape(3.dp))
+                            .background(LobbyPanelSteelSolid)
+                            .border(1.dp, LobbyBorderAccent, RoundedCornerShape(3.dp))
                             .padding(horizontal = 8.dp, vertical = 3.dp)
                     ) {
-                        Text(statusBanner, fontSize = 9.sp, color = TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(statusBanner, fontFamily = InterFamily, fontSize = 9.sp, color = TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
             }
 
-            // === ABAJO CENTRO: Chat compacto + barra inferior sin cajas pesadas con separadores 1px y padding seguro ===
+            // === DERECHA CENTRO: Panel retráctil de retratos de los 20 personajes organizados por rareza ===
+            LobbyCharacterPortraitPanel(
+                equippedSkinId = selectedSkinId,
+                equippedSlotId = activeRosterSlot.slotId,
+                expanded = showRosterPanel,
+                onToggleExpanded = { showRosterPanel = !showRosterPanel },
+                onSelectSlot = { slot ->
+                    selectedBundledSkinFile = null
+                    BundledCharacterSkinCatalog.savePreviewFile(lobbyContext, null)
+                    equippedSlotId = slot.slotId
+                    rosterPrefs.edit().putString("selected_slot_id", slot.slotId).apply()
+                    onEquipCharacter(slot.characterId)
+                    onEquipSkin(slot.skinId)
+                    duoFeedback = if (slot.glbAvailable) {
+                        "${slot.displayName} equipado (GLB original)."
+                    } else {
+                        "${slot.displayName} equipado (variante sobre ${slot.baseGlbFileName})."
+                    }
+                },
+                modifier = Modifier
+                    .align(Alignment.CenterEnd)
+                    .padding(bottom = 86.dp)
+            )
+
+            // === ABAJO CENTRO: Solo barra discreta de chat y navegación secundaria limpia (personaje totalmente despejado) ===
             Column(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
-                    .padding(start = 188.dp, end = 212.dp, bottom = 4.dp),
+                    .padding(start = 158.dp, end = 180.dp, bottom = 2.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(4.dp)
+                verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(5.dp))
-                        .background(MatteSurfaceDark)
-                        .border(1.dp, MatteBorderSubtle, RoundedCornerShape(5.dp))
+                        .clip(RoundedCornerShape(3.dp))
+                        .background(LobbyPanelDark)
+                        .border(1.dp, LobbyBorderThin, RoundedCornerShape(3.dp))
                         .padding(horizontal = 8.dp, vertical = 3.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -633,7 +767,7 @@ fun LobbyScreen(
                     Icon(
                         Icons.Default.Chat,
                         contentDescription = "Chat",
-                        tint = TextSecondary,
+                        tint = LobbyAccentIce,
                         modifier = Modifier
                             .size(13.dp)
                             .clickable { onNavigate(AppScreen.SOCIAL_CLANS) }
@@ -643,12 +777,12 @@ fun LobbyScreen(
                             value = quickChatInput,
                             onValueChange = { quickChatInput = it.take(80) },
                             singleLine = true,
-                            cursorBrush = SolidColor(AccentPurpleA855),
-                            textStyle = TextStyle(color = TextPrimary, fontSize = 9.5.sp),
+                            cursorBrush = SolidColor(LobbyAmberCta),
+                            textStyle = TextStyle(fontFamily = InterFamily, color = TextPrimary, fontSize = 9.5.sp),
                             modifier = Modifier.weight(1f),
                             decorationBox = { inner ->
                                 if (quickChatInput.isEmpty()) {
-                                    Text("Escribir en chat...", fontSize = 9.sp, color = TextSecondary, maxLines = 1)
+                                    Text("Escribir en chat...", fontFamily = InterFamily, fontSize = 9.sp, color = TextSecondary, maxLines = 1)
                                 }
                                 inner()
                             }
@@ -667,15 +801,16 @@ fun LobbyScreen(
                                 .padding(horizontal = 4.dp),
                             contentAlignment = Alignment.Center
                         ) {
-                            Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Enviar", tint = TextPrimary, modifier = Modifier.size(13.dp))
+                            Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Enviar", tint = LobbyAmberCta, modifier = Modifier.size(13.dp))
                         }
                     } else {
                         Text(
                             text = when {
                                 latestChat != null -> "${latestChat.senderName}: ${latestChat.text}"
-                                isGuest -> "Chat local · Toca para Clan"
+                                isGuest -> "Chat local · Toca para Chat"
                                 else -> "Chat global · Toca para escribir"
                             },
+                            fontFamily = InterFamily,
                             fontSize = 9.sp,
                             color = TextSecondary,
                             maxLines = 1,
@@ -689,13 +824,14 @@ fun LobbyScreen(
                     }
                 }
 
-                // Fila limpia con separadores verticales de 1px al 20%
+                // Barra inferior limpia con separadores finos
                 Row(
                     modifier = Modifier
                         .horizontalScroll(rememberScrollState())
-                        .clip(RoundedCornerShape(5.dp))
-                        .background(MatteSurfaceDark.copy(alpha = 0.72f))
-                        .padding(horizontal = 4.dp, vertical = 2.dp),
+                        .clip(RoundedCornerShape(3.dp))
+                        .background(LobbyPanelDark)
+                        .border(0.8.dp, LobbyBorderThin, RoundedCornerShape(3.dp))
+                        .padding(horizontal = 4.dp, vertical = 1.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     InlineDockAction("ARMAS", Icons.Default.Shield, "lobby_dock_armory") {
@@ -728,12 +864,12 @@ fun LobbyScreen(
                 }
             }
 
-            // === ABAJO DERECHA: Tarjeta Equipo Dúo + Caja compacta Modo/Mapa estilo Free Fire + botón amarillo JUGAR ===
+            // === ABAJO DERECHA: Tarjeta Equipo compacta + Modo/Mapa compacto + botón ámbar JUGAR (#F2B705) ===
             Column(
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
-                    .width(204.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
+                    .width(172.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 DuoSquadCard(
                     myName = profile?.displayName ?: "TÚ",
@@ -747,17 +883,17 @@ fun LobbyScreen(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(54.dp)
-                        .clip(RoundedCornerShape(5.dp))
-                        .background(MatteSurfaceDark)
-                        .border(1.dp, MatteBorderSubtle, RoundedCornerShape(5.dp)),
+                        .height(44.dp)
+                        .clip(RoundedCornerShape(3.dp))
+                        .background(LobbyPanelDark)
+                        .border(0.8.dp, LobbyBorderThin, RoundedCornerShape(3.dp)),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     // Izquierda: modo y equipo/bots con flechas
                     Column(
                         modifier = Modifier
                             .weight(1f)
-                            .padding(horizontal = 6.dp, vertical = 4.dp),
+                            .padding(horizontal = 4.dp, vertical = 2.dp),
                         verticalArrangement = Arrangement.SpaceBetween
                     ) {
                         Row(
@@ -775,12 +911,14 @@ fun LobbyScreen(
                                     },
                                 contentAlignment = Alignment.Center
                             ) {
-                                Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, contentDescription = "Modo anterior", tint = TextSecondary, modifier = Modifier.size(16.dp))
+                                Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, contentDescription = "Modo anterior", tint = LobbyAccentIce, modifier = Modifier.size(16.dp))
                             }
                             Text(
                                 selectedMode.shortLabel,
-                                fontSize = 9.5.sp,
+                                fontFamily = RajdhaniFamily,
+                                fontSize = 11.sp,
                                 fontWeight = FontWeight.Bold,
+                                letterSpacing = 0.5.sp,
                                 color = TextPrimary,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
@@ -795,7 +933,7 @@ fun LobbyScreen(
                                     },
                                 contentAlignment = Alignment.Center
                             ) {
-                                Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = "Siguiente modo", tint = TextSecondary, modifier = Modifier.size(16.dp))
+                                Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = "Siguiente modo", tint = LobbyAccentIce, modifier = Modifier.size(16.dp))
                             }
                         }
 
@@ -816,9 +954,10 @@ fun LobbyScreen(
                         ) {
                             Text(
                                 if (selectedMode.isBattleRoyale) selectedTeamSize.label else "IA · ${selectedBotDifficulty.label.uppercase()}",
+                                fontFamily = InterFamily,
                                 fontSize = 8.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = AccentPurpleA855,
+                                fontWeight = FontWeight.Medium,
+                                color = LobbyAccentIce,
                                 maxLines = 1
                             )
                         }
@@ -827,8 +966,9 @@ fun LobbyScreen(
                     // Derecha: miniatura del mapa clicable para cambiar
                     Box(
                         modifier = Modifier
-                            .width(76.dp)
+                            .width(62.dp)
                             .fillMaxHeight()
+                            .border(width = 0.5.dp, color = LobbyBorderThin)
                             .clickable {
                                 val nextIdx = (MapId.entries.indexOf(selectedMap) + 1) % MapId.entries.size
                                 onSelectMap(MapId.entries[nextIdx])
@@ -850,35 +990,42 @@ fun LobbyScreen(
                                 .background(
                                     Brush.verticalGradient(
                                         0.35f to Color.Transparent,
-                                        1.0f to VoidBlack.copy(alpha = 0.88f)
+                                        1.0f to LobbyDarkBase.copy(alpha = 0.90f)
                                     )
                                 )
                         )
                         Text(
                             selectedMap.label.uppercase(),
-                            fontSize = 6.5.sp,
+                            fontFamily = RajdhaniFamily,
+                            fontSize = 7.sp,
                             fontWeight = FontWeight.Bold,
+                            letterSpacing = 0.3.sp,
                             color = TextPrimary,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier
                                 .align(Alignment.BottomCenter)
-                                .padding(horizontal = 3.dp, vertical = 3.dp)
+                                .padding(horizontal = 2.dp, vertical = 2.dp)
                         )
                     }
                 }
 
-                // Botón principal JUGAR amarillo sólido (#facc15) con corte diagonal y micro-presión
+                // Botón principal JUGAR en ámbar (#F2B705) compacto con tipografía Rajdhani
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(48.dp)
+                        .height(42.dp)
                         .graphicsLayer {
                             scaleX = playScale
                             scaleY = playScale
                         }
                         .clip(SlantedCtaShape)
-                        .background(CtaYellowClean)
+                        .background(
+                            Brush.horizontalGradient(
+                                colors = listOf(LobbyAmberCta, LobbyAmberCtaDeep)
+                            )
+                        )
+                        .border(1.dp, Color(0x99FFF1B8), SlantedCtaShape)
                         .clickable(
                             interactionSource = playInteraction,
                             indication = null,
@@ -889,12 +1036,11 @@ fun LobbyScreen(
                 ) {
                     Text(
                         "JUGAR",
-                        style = MaterialTheme.typography.titleMedium.copy(
-                            fontWeight = FontWeight.Black,
-                            fontSize = 19.sp,
-                            letterSpacing = 2.sp
-                        ),
-                        color = VoidBlack,
+                        fontFamily = RajdhaniFamily,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 19.sp,
+                        letterSpacing = 2.2.sp,
+                        color = LobbyDarkBase,
                         maxLines = 1
                     )
                 }
@@ -974,6 +1120,10 @@ fun LobbyScreen(
                         onDeclineInvite(inv) { msg -> duoFeedback = msg }
                     },
                     onLeaveDuo = onLeaveDuo,
+                    onInspectFriend = { fr ->
+                        showFriendsDrawer = false
+                        onInspectFriend(fr)
+                    },
                     onOpenFullFriends = {
                         showFriendsDrawer = false
                         onNavigate(AppScreen.FRIENDS)
@@ -989,6 +1139,58 @@ fun LobbyScreen(
                         .clickable(enabled = false) {}
                 )
             }
+        }
+
+        // Full 360° pinch-zoom character inspection overlay (Vestuario / Habilidades / Inspección)
+        val currentInspectSlot = inspectSlot
+        if (currentInspectSlot != null) {
+            CharacterInspectOverlay(
+                slot = currentInspectSlot,
+                equippedWeaponId = selectedWeaponId,
+                equippedPetId = selectedPetId,
+                equippedGliderId = equippedGliderId,
+                quality = quality,
+                initialTab = inspectInitialTab,
+                isCurrentlyEquipped = currentInspectSlot.slotId == activeRosterSlot.slotId,
+                onEquipSlot = {
+                    selectedBundledSkinFile = null
+                    BundledCharacterSkinCatalog.savePreviewFile(lobbyContext, null)
+                    equippedSlotId = currentInspectSlot.slotId
+                    rosterPrefs.edit().putString("selected_slot_id", currentInspectSlot.slotId).apply()
+                    onEquipCharacter(currentInspectSlot.characterId)
+                    onEquipSkin(currentInspectSlot.skinId)
+                    duoFeedback = if (currentInspectSlot.glbAvailable) {
+                        "${currentInspectSlot.displayName} equipado."
+                    } else {
+                        "${currentInspectSlot.displayName} equipado (base ${currentInspectSlot.baseGlbFileName})."
+                    }
+                    inspectSlot = null
+                },
+                onOpenWardrobe = { onNavigate(AppScreen.CHARACTERS) },
+                onDismiss = { inspectSlot = null }
+            )
+        }
+
+        // Modal selector de las 13 skins GLB disponibles en assets/models/characters/
+        if (showSkinPickerModal) {
+            LobbyBundledSkinPickerDialog(
+                skins = availableBundledSkins,
+                selectedFileName = selectedBundledSkinFile,
+                onSelectFile = { fileName ->
+                    selectedBundledSkinFile = fileName
+                    BundledCharacterSkinCatalog.savePreviewFile(lobbyContext, fileName)
+                    yawOffset = 0f
+                    showSkinPickerModal = false
+                },
+                onResetToEquipped = {
+                    selectedBundledSkinFile = null
+                    BundledCharacterSkinCatalog.savePreviewFile(lobbyContext, null)
+                    yawOffset = 0f
+                    showSkinPickerModal = false
+                },
+                onDismiss = { showSkinPickerModal = false },
+                modifier = Modifier.fillMaxSize()
+            )
         }
     }
 }
@@ -1009,37 +1211,45 @@ private fun FreeFireSideTab(
         modifier = Modifier
             .fillMaxWidth()
             .minimumInteractiveComponentSize()
-            .height(33.dp)
-            .background(if (highlighted) MatteSurfaceSolid else MatteSurfaceDark)
-            .border(width = 0.5.dp, color = MatteBorderSubtle)
+            .height(27.dp)
+            .clip(RoundedCornerShape(2.dp))
+            .background(if (highlighted) LobbyPanelSteelSolid else LobbyPanelDark)
+            .border(width = 0.7.dp, color = if (highlighted) LobbyBorderAccent else LobbyBorderThin, shape = RoundedCornerShape(2.dp))
             .clickable(
                 interactionSource = interaction,
-                indication = androidx.compose.material3.ripple(color = AccentPurpleA855),
+                indication = androidx.compose.material3.ripple(color = LobbyAccentIce),
                 onClick = onClick
             )
             .testTag(testTag),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        // Barra vertical fina en morado neón (#a855f7) cuando está activa o en presión
+        // Barra vertical fina en azul hielo / ámbar para el ítem activo
         Box(
             modifier = Modifier
-                .width(3.dp)
+                .width(2.5.dp)
                 .fillMaxHeight()
-                .background(if (highlighted) AccentPurpleA855 else Color.Transparent)
+                .background(
+                    when {
+                        active -> LobbyAmberCta
+                        pressed -> LobbyAccentIce
+                        else -> Color.Transparent
+                    }
+                )
         )
-        Spacer(Modifier.width(8.dp))
+        Spacer(Modifier.width(6.dp))
         Icon(
             icon,
             contentDescription = label,
             tint = if (highlighted) TextPrimary else TextSecondary,
-            modifier = Modifier.size(15.dp)
+            modifier = Modifier.size(13.dp)
         )
-        Spacer(Modifier.width(7.dp))
+        Spacer(Modifier.width(5.dp))
         Text(
             label,
+            fontFamily = RajdhaniFamily,
             fontSize = 9.sp,
-            fontWeight = FontWeight.SemiBold,
-            letterSpacing = 0.5.sp,
+            fontWeight = FontWeight.Bold,
+            letterSpacing = 0.4.sp,
             color = if (highlighted) TextPrimary else TextSecondary,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
@@ -1057,32 +1267,33 @@ private fun CurrencyCapsule(
 ) {
     Row(
         modifier = Modifier
-            .clip(RoundedCornerShape(4.dp))
-            .background(MatteSurfaceDark)
-            .border(1.dp, MatteBorderSubtle, RoundedCornerShape(4.dp))
-            .height(30.dp),
+            .clip(RoundedCornerShape(3.dp))
+            .background(LobbyPanelDark)
+            .border(0.8.dp, LobbyBorderThin, RoundedCornerShape(3.dp))
+            .height(25.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Spacer(Modifier.width(6.dp))
-        Icon(icon, contentDescription = contentDesc, tint = iconTint, modifier = Modifier.size(14.dp))
         Spacer(Modifier.width(5.dp))
+        Icon(icon, contentDescription = contentDesc, tint = iconTint, modifier = Modifier.size(12.dp))
+        Spacer(Modifier.width(4.dp))
         Text(
             amount,
-            fontSize = 10.5.sp,
-            fontWeight = FontWeight.Bold,
+            fontFamily = InterFamily,
+            fontSize = 9.5.sp,
+            fontWeight = FontWeight.Medium,
             color = TextPrimary,
             maxLines = 1
         )
-        Spacer(Modifier.width(6.dp))
+        Spacer(Modifier.width(5.dp))
         Box(
             modifier = Modifier
                 .minimumInteractiveComponentSize()
-                .size(24.dp)
-                .background(Color(0x28FFFFFF))
+                .size(21.dp)
+                .background(LobbyPanelSteel)
                 .clickable(onClick = onAddClick),
             contentAlignment = Alignment.Center
         ) {
-            Icon(Icons.Default.Add, contentDescription = "Recargar $contentDesc", tint = TextPrimary, modifier = Modifier.size(13.dp))
+            Icon(Icons.Default.Add, contentDescription = "Recargar $contentDesc", tint = LobbyAccentIce, modifier = Modifier.size(11.dp))
         }
     }
 }
@@ -1098,16 +1309,17 @@ private fun InlineDockAction(
         modifier = Modifier
             .minimumInteractiveComponentSize()
             .clickable(onClick = onClick)
-            .padding(horizontal = 8.dp, vertical = 6.dp)
+            .padding(horizontal = 6.dp, vertical = 4.dp)
             .testTag(testTag),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp)
+        horizontalArrangement = Arrangement.spacedBy(3.dp)
     ) {
-        Icon(icon, contentDescription = label, tint = TextPrimary, modifier = Modifier.size(14.dp))
+        Icon(icon, contentDescription = label, tint = LobbyAccentIce, modifier = Modifier.size(11.dp))
         Text(
             label,
+            fontFamily = RajdhaniFamily,
             fontSize = 8.sp,
-            fontWeight = FontWeight.SemiBold,
+            fontWeight = FontWeight.Bold,
             letterSpacing = 0.4.sp,
             color = TextPrimary,
             maxLines = 1,
@@ -1122,7 +1334,7 @@ private fun DockDivider() {
         modifier = Modifier
             .width(1.dp)
             .height(14.dp)
-            .background(Color(0x33FFFFFF))
+            .background(LobbyBorderThin)
     )
 }
 

@@ -135,7 +135,7 @@ fun BootLoadingScreen(
             BootStep(stageLabel = "Cargando HUD...", weight = 1f) {
                 runCatching {
                     // Warm lightweight HUD metadata without instantiating GLTFLoader.
-                    context.resources.getDrawable(R.drawable.img_lobby_hangar_bg_1798533159597, context.theme)
+                    context.resources.getDrawable(R.drawable.img_lobby_station_bg_1798743668793, context.theme)
                 }
                 delay(220)
             },

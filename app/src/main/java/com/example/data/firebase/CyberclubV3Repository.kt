@@ -437,17 +437,77 @@ class CyberclubV3Repository(private val db: FirebaseFirestore) {
         message
     }
 
-    suspend fun searchPlayers(query: String): Result<List<PlayerDirectoryEntry>> = runCatchingV3 {
-        requireUid()
-        val snap = db.collection("player_directory").limit(80).get().await()
-        val all = snap.toObjects(PlayerDirectoryEntry::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-        val q = query.trim().lowercase()
-        if (q.isEmpty()) all
-        else all.filter {
-            it.displayName.lowercase().contains(q) ||
-                it.gamerTag.lowercase().contains(q) ||
-                it.playerCode.lowercase().contains(q)
+    data class DiscoverPage(
+        val items: List<PlayerDirectoryEntry>,
+        val lastSnapshot: DocumentSnapshot?,
+        val hasMore: Boolean
+    )
+
+    suspend fun searchPlayers(query: String): Result<List<PlayerDirectoryEntry>> =
+        discoverPlayersPage(query = query, afterCursor = null, pageSize = 40).map { it.items }
+
+    suspend fun discoverPlayersPage(
+        query: String,
+        afterCursor: DocumentSnapshot? = null,
+        pageSize: Int = 20
+    ): Result<DiscoverPage> = runCatchingV3 {
+        val uid = requireUid()
+        var ref: Query = db.collection("player_directory")
+            .orderBy("rankPoints", Query.Direction.DESCENDING)
+            .limit(pageSize.toLong().coerceIn(5L, 60L))
+        if (afterCursor != null) {
+            ref = ref.startAfter(afterCursor)
         }
+        val snap = ref.get().await()
+        val docs = snap.documents
+        val raw = docs.mapNotNull { doc ->
+            runCatching {
+                doc.toObject(PlayerDirectoryEntry::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+            }.getOrNull()
+        }
+        val q = query.trim().lowercase()
+        val filtered = raw.filter { entry ->
+            entry.userId.isNotBlank() &&
+                entry.userId != uid &&
+                !entry.suspended &&
+                entry.discoverable &&
+                (q.isEmpty() ||
+                    entry.displayName.lowercase().contains(q) ||
+                    entry.gamerTag.lowercase().contains(q) ||
+                    entry.playerCode.lowercase().contains(q))
+        }
+        DiscoverPage(
+            items = filtered,
+            lastSnapshot = docs.lastOrNull(),
+            hasMore = docs.size >= pageSize
+        )
+    }
+
+    suspend fun getPublicProfile(targetUid: String): Result<PlayerDirectoryEntry?> = runCatchingV3 {
+        requireUid()
+        if (targetUid.isBlank()) return@runCatchingV3 null
+        val snap = db.collection("player_directory").document(targetUid).get().await()
+        if (!snap.exists()) null
+        else snap.toObject(PlayerDirectoryEntry::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+    }
+
+    suspend fun syncPublicLoadout(
+        characterId: String,
+        skinId: String,
+        weaponId: String,
+        level: Long? = null
+    ): Result<Unit> = runCatchingV3 {
+        val uid = requireUid()
+        val updates = mutableMapOf<String, Any>(
+            "selectedCharacterId" to characterId,
+            "selectedSkinId" to GameCatalog.normalizeSkinId(skinId),
+            "selectedWeaponId" to weaponId,
+            "updatedAt" to FieldValue.serverTimestamp()
+        )
+        if (level != null && level > 0L) {
+            updates["level"] = level
+        }
+        db.collection("player_directory").document(uid).update(updates).await()
     }
 
     suspend fun sendFriendRequest(me: UserProfile, target: PlayerDirectoryEntry): Result<Unit> = runCatchingV3 {
@@ -460,6 +520,7 @@ class CyberclubV3Repository(private val db: FirebaseFirestore) {
                     "displayName" to me.displayName,
                     "playerCode" to me.playerCode,
                     "status" to "PENDING",
+                    "direction" to "INCOMING",
                     "avatarBase64" to me.avatarBase64,
                     "createdAt" to FieldValue.serverTimestamp()
                 )
@@ -470,17 +531,43 @@ class CyberclubV3Repository(private val db: FirebaseFirestore) {
                     "friendUid" to target.userId,
                     "displayName" to target.displayName,
                     "playerCode" to target.playerCode,
-                    "status" to "ACCEPTED",
+                    "status" to "PENDING",
+                    "direction" to "OUTGOING",
                     "avatarBase64" to target.avatarBase64,
                     "createdAt" to FieldValue.serverTimestamp()
                 )
             ).await()
     }
 
-    suspend fun acceptFriendRequest(friendUid: String): Result<Unit> = runCatchingV3 {
+    suspend fun acceptFriendRequest(friendUid: String, me: UserProfile? = null): Result<Unit> = runCatchingV3 {
         val uid = requireUid()
         db.collection("users").document(uid).collection("friends").document(friendUid)
-            .update(mapOf("status" to "ACCEPTED")).await()
+            .update(mapOf("status" to "ACCEPTED", "direction" to "")).await()
+        // Notify sender via invites collection so both sides sync to ACCEPTED without changing rules
+        if (me != null) {
+            runCatching {
+                sendMatchInvite(
+                    me = me,
+                    targetUid = friendUid,
+                    mode = com.example.data.model.GameMode.BATTLE_ROYALE.name,
+                    teamSize = com.example.data.model.BrTeamSize.DUO.id,
+                    status = "FRIEND_ACCEPTED"
+                )
+            }
+        }
+    }
+
+    suspend fun finalizeFriendAcceptedBySignal(friendUid: String, inviteId: String): Result<Unit> = runCatchingV3 {
+        val uid = requireUid()
+        runCatching {
+            db.collection("users").document(uid).collection("friends").document(friendUid)
+                .update(mapOf("status" to "ACCEPTED", "direction" to "")).await()
+        }
+        if (inviteId.isNotBlank()) {
+            runCatching {
+                db.collection("users").document(uid).collection("invites").document(inviteId).delete().await()
+            }
+        }
     }
 
     suspend fun removeFriend(friendUid: String): Result<Unit> = runCatchingV3 {

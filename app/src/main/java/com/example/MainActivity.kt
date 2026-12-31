@@ -352,6 +352,10 @@ private fun AuthenticatedGameHost(
     val transactions by vm.transactions.collectAsStateWithLifecycle()
     val friends by vm.friends.collectAsStateWithLifecycle()
     val searchResults by vm.searchResults.collectAsStateWithLifecycle()
+    val discoverHasMore by vm.discoverHasMore.collectAsStateWithLifecycle()
+    val discoverLoading by vm.discoverLoading.collectAsStateWithLifecycle()
+    val inspectedPlayer by vm.inspectedPlayer.collectAsStateWithLifecycle()
+    val inspectedPlayerLoading by vm.inspectedPlayerLoading.collectAsStateWithLifecycle()
     val missions by vm.missions.collectAsStateWithLifecycle()
     val heroBalances by vm.heroBalances.collectAsStateWithLifecycle()
     val appConfig by vm.appConfig.collectAsStateWithLifecycle()
@@ -462,7 +466,21 @@ private fun AuthenticatedGameHost(
                 onAcceptFriend = vm::acceptFriend,
                 onAcceptInvite = vm::acceptMatchInvite,
                 onDeclineInvite = vm::declineMatchInvite,
-                onLeaveDuo = vm::leaveDuoTeam
+                onLeaveDuo = vm::leaveDuoTeam,
+                equippedGliderId = localGliderId,
+                onEquipCharacter = vm::equipCharacter,
+                onEquipSkin = vm::equipSkin,
+                onInspectFriend = { fr ->
+                    vm.inspectPlayerProfile(
+                        targetUid = fr.friendUid,
+                        fallbackEntry = com.example.data.model.PlayerDirectoryEntry(
+                            userId = fr.friendUid,
+                            displayName = fr.displayName,
+                            playerCode = fr.playerCode,
+                            avatarBase64 = fr.avatarBase64
+                        )
+                    )
+                }
             )
             AppScreen.CHARACTERS -> CharacterSelectScreen(
                 equippedCharacterId = localCharacter,
@@ -569,7 +587,23 @@ private fun AuthenticatedGameHost(
                 duoPartner = duoPartner,
                 onInviteFriendToDuo = vm::inviteFriendToDuo,
                 onAcceptInvite = vm::acceptMatchInvite,
-                onDeclineInvite = vm::declineMatchInvite
+                onDeclineInvite = vm::declineMatchInvite,
+                discoverHasMore = discoverHasMore,
+                discoverLoading = discoverLoading,
+                onLoadMoreDiscover = { vm.discoverPlayers("", reset = false) },
+                onDeclineOrCancelFriend = vm::declineOrCancelFriend,
+                onInspectPlayer = { entry -> vm.inspectPlayerProfile(entry.userId, entry) },
+                onInspectFriend = { fr ->
+                    vm.inspectPlayerProfile(
+                        targetUid = fr.friendUid,
+                        fallbackEntry = com.example.data.model.PlayerDirectoryEntry(
+                            userId = fr.friendUid,
+                            displayName = fr.displayName,
+                            playerCode = fr.playerCode,
+                            avatarBase64 = fr.avatarBase64
+                        )
+                    )
+                }
             )
             AppScreen.BATTLE_PASS -> com.example.ui.screens.BattlePassScreen(
                 profile = profile,
@@ -687,6 +721,34 @@ private fun AuthenticatedGameHost(
                     vm.backToLobby()
                 }
             }
+        }
+        val activeInspectedPlayer = inspectedPlayer
+        if (activeInspectedPlayer != null) {
+            val relFriend = friends.firstOrNull { it.friendUid == activeInspectedPlayer.userId }
+            com.example.ui.components.PublicPlayerProfileDialog(
+                player = activeInspectedPlayer,
+                isLoading = inspectedPlayerLoading,
+                isFriend = relFriend?.isAccepted == true,
+                isPending = relFriend != null && !relFriend.isAccepted,
+                quality = quality,
+                onAddFriend = {
+                    vm.sendFriendRequest(activeInspectedPlayer) { msg ->
+                        android.widget.Toast.makeText(context, msg, android.widget.Toast.LENGTH_SHORT).show()
+                    }
+                },
+                onInviteDuo = {
+                    val fr = relFriend ?: com.example.data.model.FriendEntry(
+                        friendUid = activeInspectedPlayer.userId,
+                        displayName = activeInspectedPlayer.displayName,
+                        playerCode = activeInspectedPlayer.playerCode,
+                        status = "ACCEPTED"
+                    )
+                    vm.inviteFriendToDuo(fr) { msg ->
+                        android.widget.Toast.makeText(context, msg, android.widget.Toast.LENGTH_SHORT).show()
+                    }
+                },
+                onDismiss = vm::clearInspectedPlayer
+            )
         }
     }
 }

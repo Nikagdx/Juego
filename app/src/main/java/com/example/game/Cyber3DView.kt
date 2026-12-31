@@ -46,11 +46,11 @@ import com.example.data.model.PetDef
 import com.example.data.model.PreviewAnimMode
 import com.example.data.model.SkinDef
 import com.example.data.model.WeaponDef
-import com.example.ui.theme.AccentPurple9333
 import com.example.ui.theme.AlertRed
+import com.example.ui.theme.LobbyAccentIce
+import com.example.ui.theme.LobbySteelBase
 import com.example.ui.theme.NeonCyan
 import com.example.ui.theme.PanelGlass
-import com.example.ui.theme.PlatformMatte
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.VoidBlack
 import io.github.sceneview.ModelLoadState
@@ -69,24 +69,65 @@ import io.github.sceneview.rememberModelLoadState
 import io.github.sceneview.rememberModelLoader
 import kotlin.math.PI
 
-private fun io.github.sceneview.node.ModelNode.playIdleAnimationSafe() {
-    try {
+private fun io.github.sceneview.node.ModelNode.getAvailableClipNamesSafe(): List<String> = try {
+    val count = animationCount
+    buildList {
+        for (i in 0 until count) {
+            val clipName = animator.getAnimationName(i)?.takeIf { it.isNotBlank() } ?: "anim_$i"
+            add(clipName)
+        }
+    }
+} catch (_: Exception) {
+    emptyList()
+}
+
+private fun io.github.sceneview.node.ModelNode.playClipSafe(
+    requestedClipName: String?,
+    loop: Boolean = true,
+    speed: Float = 1f
+): String? {
+    return try {
         val count = animationCount
+        if (count <= 0) return null
+        val desired = requestedClipName?.takeIf { it.isNotBlank() } ?: "idle"
         var targetIdx = -1
+        // Exact case-insensitive match first (prevents "run" matching "run_shoot")
         for (i in 0 until count) {
             val clipName = animator.getAnimationName(i) ?: ""
-            if (clipName.equals("idle", ignoreCase = true) || clipName.contains("idle", ignoreCase = true)) {
+            if (clipName.equals(desired, ignoreCase = true)) {
                 targetIdx = i
                 break
             }
         }
-        playingAnimations.clear()
-        if (targetIdx >= 0) {
-            playAnimation(targetIdx, speed = 1f, loop = true)
-        } else if (count > 0) {
-            playAnimation(0, speed = 1f, loop = true)
+        if (targetIdx < 0) {
+            for (i in 0 until count) {
+                val clipName = animator.getAnimationName(i) ?: ""
+                if (clipName.contains(desired, ignoreCase = true)) {
+                    targetIdx = i
+                    break
+                }
+            }
         }
-    } catch (_: Exception) {}
+        if (targetIdx < 0) {
+            for (i in 0 until count) {
+                val clipName = animator.getAnimationName(i) ?: ""
+                if (clipName.equals("idle", ignoreCase = true)) {
+                    targetIdx = i
+                    break
+                }
+            }
+        }
+        if (targetIdx < 0) targetIdx = 0
+        playingAnimations.clear()
+        playAnimation(targetIdx, speed = speed, loop = loop)
+        animator.getAnimationName(targetIdx) ?: "anim_$targetIdx"
+    } catch (_: Exception) {
+        null
+    }
+}
+
+private fun io.github.sceneview.node.ModelNode.playIdleAnimationSafe() {
+    playClipSafe(requestedClipName = "idle", loop = true, speed = 1f)
 }
 
 @androidx.compose.runtime.Stable
@@ -128,7 +169,12 @@ fun Cyber3DLobbyView(
     animMode: PreviewAnimMode = PreviewAnimMode.IDLE,
     hidePedestalFloor: Boolean = false,
     rainEnabled: Boolean = true,
-    showCircularPlatform: Boolean = false
+    showCircularPlatform: Boolean = false,
+    requestedClipName: String? = null,
+    onModelReport: ((GlbValidationReport?) -> Unit)? = null,
+    onAvailableClips: ((List<String>) -> Unit)? = null,
+    visualStyle: CharacterVisualStyle? = null,
+    overrideBundledGlbFileName: String? = null
 ) {
     if (focusPetOnly && pet != null) {
         Cyber3DPetLegacyView(
@@ -152,37 +198,111 @@ fun Cyber3DLobbyView(
 
     val context = LocalContext.current
     val inPreview = LocalInspectionMode.current
-    val glbModel = remember(character.id, skin?.id, skin?.neonTrimColor, skin?.primaryColor) {
-        GlbCharacterResolver.resolve(character, skin)
+    val glbModel = remember(visualStyle?.baseModel, character.id, skin?.id, skin?.neonTrimColor, skin?.primaryColor) {
+        visualStyle?.baseModel ?: GlbCharacterResolver.resolve(character, skin)
     }
+    val effectiveVisualStyle = if (overrideBundledGlbFileName != null) null else visualStyle
+    val loadKey = overrideBundledGlbFileName ?: glbModel.id
+    val defaultFrontYawDeg = remember(overrideBundledGlbFileName, glbModel) {
+        if (overrideBundledGlbFileName != null) {
+            BundledCharacterSkinCatalog.forFileName(overrideBundledGlbFileName).frontYawDeg
+        } else {
+            180f
+        }
+    }
+    var baseFrontYawDeg by remember(loadKey) { mutableStateOf(defaultFrontYawDeg) }
 
     var retryToken by remember { mutableIntStateOf(0) }
-    var cachedUri by remember(glbModel) {
+    var cachedUri by remember(loadKey) {
         mutableStateOf(
-            if (inPreview) null else GlbModelCache.getCachedUriIfValid(context, glbModel)
+            when {
+                inPreview -> null
+                overrideBundledGlbFileName != null ->
+                    BundledCharacterSkinCatalog.getCachedPreviewUriIfValid(context, overrideBundledGlbFileName)
+                else -> GlbModelCache.getCachedUriIfValid(context, glbModel)
+            }
         )
     }
-    var downloadError by remember(glbModel) { mutableStateOf<String?>(null) }
+    var downloadError by remember(loadKey) { mutableStateOf<String?>(null) }
 
-    LaunchedEffect(glbModel, retryToken, inPreview) {
+    var modelNodeRef by remember(loadKey) { mutableStateOf<io.github.sceneview.node.ModelNode?>(null) }
+
+    LaunchedEffect(loadKey, cachedUri) {
+        val uri = cachedUri ?: return@LaunchedEffect
+        val file = java.io.File(uri.removePrefix("file://"))
+        baseFrontYawDeg = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            GlbPipeline.detectFrontYawDeg(file, fallbackDeg = defaultFrontYawDeg)
+        }
+    }
+
+    LaunchedEffect(loadKey, retryToken, inPreview) {
         if (inPreview) return@LaunchedEffect
+        if (overrideBundledGlbFileName != null) {
+            val existing = BundledCharacterSkinCatalog.getCachedPreviewUriIfValid(context, overrideBundledGlbFileName)
+            if (existing != null) {
+                cachedUri = existing
+                downloadError = null
+                return@LaunchedEffect
+            }
+            downloadError = null
+            cachedUri = null
+            onModelReport?.invoke(null)
+            BundledCharacterSkinCatalog.copyBundledSkinToCache(context, overrideBundledGlbFileName)
+                .onSuccess { uri ->
+                    cachedUri = uri
+                    downloadError = null
+                }
+                .onFailure { err ->
+                    downloadError = err.localizedMessage?.takeIf { it.isNotBlank() }
+                        ?: err::class.simpleName
+                        ?: "Error al cargar $overrideBundledGlbFileName"
+                }
+            return@LaunchedEffect
+        }
         val existing = GlbModelCache.getCachedUriIfValid(context, glbModel)
         if (existing != null) {
             cachedUri = existing
             downloadError = null
+            onModelReport?.invoke(kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                GlbModelCache.getValidationReport(context, glbModel)
+            })
             return@LaunchedEffect
         }
         downloadError = null
         cachedUri = null
+        onModelReport?.invoke(null)
         val res = GlbModelCache.getOrDownloadModelUri(context, glbModel)
         res.onSuccess { uri ->
             cachedUri = uri
             downloadError = null
+            onModelReport?.invoke(kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                GlbModelCache.getValidationReport(context, glbModel)
+            })
         }.onFailure { err ->
             downloadError = err.localizedMessage?.takeIf { it.isNotBlank() }
                 ?: err::class.simpleName
                 ?: "Error al descargar ${glbModel.fileName}"
         }
+    }
+
+    LaunchedEffect(modelNodeRef, effectiveVisualStyle) {
+        val node = modelNodeRef ?: return@LaunchedEffect
+        applyCharacterVisualStyle(node, effectiveVisualStyle)
+    }
+
+    LaunchedEffect(modelNodeRef, requestedClipName, animMode, emoteTrigger) {
+        val node = modelNodeRef ?: return@LaunchedEffect
+        val clip = requestedClipName?.takeIf { it.isNotBlank() } ?: when {
+            emoteTrigger > 0 -> "jump"
+            animMode == PreviewAnimMode.RUN -> "run"
+            animMode == PreviewAnimMode.JUMP -> "jump"
+            animMode == PreviewAnimMode.FIRE -> "shoot"
+            animMode == PreviewAnimMode.ABILITY -> "heal"
+            animMode == PreviewAnimMode.VICTORY -> "heal"
+            else -> "idle"
+        }
+        val shouldLoop = clip != "death" && clip != "jump" && clip != "slide"
+        node.playClipSafe(requestedClipName = clip, loop = shouldLoop, speed = 1f)
     }
 
     Box(modifier = modifier.background(VoidBlack)) {
@@ -204,9 +324,9 @@ fun Cyber3DLobbyView(
                     .fillMaxSize()
                     .background(
                         androidx.compose.ui.graphics.Brush.radialGradient(
-                            0.0f to AccentPurple9333.copy(alpha = 0.14f),
-                            0.36f to Color.Transparent,
-                            0.72f to VoidBlack.copy(alpha = 0.45f),
+                            0.0f to LobbySteelBase.copy(alpha = 0.22f),
+                            0.40f to Color.Transparent,
+                            0.74f to VoidBlack.copy(alpha = 0.42f),
                             1.0f to VoidBlack.copy(alpha = 0.78f)
                         )
                     )
@@ -254,24 +374,24 @@ fun Cyber3DLobbyView(
                 }
                 val platformMat = remember(materialLoader, showCircularPlatform) {
                     if (showCircularPlatform) {
-                        materialLoader.createColorInstance(PlatformMatte, metallic = 0.18f, roughness = 0.88f)
+                        materialLoader.createColorInstance(LobbySteelBase, metallic = 0.35f, roughness = 0.62f)
                     } else null
                 }
                 val ringMat = remember(materialLoader, showCircularPlatform) {
                     if (showCircularPlatform) {
-                        materialLoader.createUnlitColorInstance(AccentPurple9333)
+                        materialLoader.createUnlitColorInstance(LobbyAccentIce)
                     } else null
                 }
 
                 val mainLightNode = rememberMainLightNode(engine) {
-                    intensity = 150_000f
+                    intensity = 185_000f
                     isShadowCaster = shadowsEnabled
                 }
 
                 if (showCircularPlatform && platformMat != null && ringMat != null) {
                     val lobbyCameraNode = rememberCameraNode(engine) {
-                        position = Position(x = 0f, y = 1.32f, z = 4.45f)
-                        lookAt(Position(x = 0f, y = 1.02f, z = 0f))
+                        position = Position(x = 0f, y = 1.08f, z = 3.05f)
+                        lookAt(Position(x = 0f, y = 0.88f, z = 0f))
                     }
                     SceneView(
                         modifier = Modifier.fillMaxSize(),
@@ -305,15 +425,24 @@ fun Cyber3DLobbyView(
                         )
                         if (loadState is ModelLoadState.Ready) {
                             androidx.compose.runtime.key(fileUri) {
-                                val yawDeg = 180f + (yawOffset * 180f / PI.toFloat())
-                                Node(scale = Scale(zoom.coerceIn(0.65f, 1.8f))) {
+                                val yawDeg = baseFrontYawDeg + (yawOffset * 180f / PI.toFloat())
+                                val safeZoom = zoom.coerceIn(0.65f, 1.8f)
+                                val sx = safeZoom * (effectiveVisualStyle?.scaleXZMultiplier ?: 1f)
+                                val sy = safeZoom * (effectiveVisualStyle?.scaleYMultiplier ?: 1f)
+                                Node(scale = Scale(x = sx, y = sy, z = sx)) {
                                     ModelNode(
                                         modelInstance = loadState.instance,
                                         autoAnimate = false,
-                                        scaleToUnits = 1.85f,
+                                        scaleToUnits = GlbPipelineSpec.TARGET_HEIGHT_METERS,
                                         centerOrigin = Position(x = 0f, y = -1f, z = 0f),
                                         rotation = Rotation(x = 0f, y = yawDeg, z = 0f),
-                                        apply = { playIdleAnimationSafe() }
+                                        apply = {
+                                            modelNodeRef = this
+                                            applyCharacterVisualStyle(this, effectiveVisualStyle)
+                                            val clips = getAvailableClipNamesSafe()
+                                            onAvailableClips?.invoke(clips)
+                                            playClipSafe(requestedClipName ?: "idle", loop = true, speed = 1f)
+                                        }
                                     )
                                 }
                             }
@@ -334,15 +463,24 @@ fun Cyber3DLobbyView(
                     ) {
                         if (loadState is ModelLoadState.Ready) {
                             androidx.compose.runtime.key(fileUri) {
-                                val yawDeg = 180f + (yawOffset * 180f / PI.toFloat())
-                                Node(scale = Scale(zoom.coerceIn(0.65f, 1.8f))) {
+                                val yawDeg = baseFrontYawDeg + (yawOffset * 180f / PI.toFloat())
+                                val safeZoom = zoom.coerceIn(0.65f, 1.8f)
+                                val sx = safeZoom * (effectiveVisualStyle?.scaleXZMultiplier ?: 1f)
+                                val sy = safeZoom * (effectiveVisualStyle?.scaleYMultiplier ?: 1f)
+                                Node(scale = Scale(x = sx, y = sy, z = sx)) {
                                     ModelNode(
                                         modelInstance = loadState.instance,
                                         autoAnimate = false,
-                                        scaleToUnits = 1.85f,
+                                        scaleToUnits = GlbPipelineSpec.TARGET_HEIGHT_METERS,
                                         centerOrigin = Position(x = 0f, y = 0f, z = 0f),
                                         rotation = Rotation(x = 0f, y = yawDeg, z = 0f),
-                                        apply = { playIdleAnimationSafe() }
+                                        apply = {
+                                            modelNodeRef = this
+                                            applyCharacterVisualStyle(this, effectiveVisualStyle)
+                                            val clips = getAvailableClipNamesSafe()
+                                            onAvailableClips?.invoke(clips)
+                                            playClipSafe(requestedClipName ?: "idle", loop = true, speed = 1f)
+                                        }
                                     )
                                 }
                             }
@@ -507,15 +645,23 @@ private fun Cyber3DPetLegacyView(
 @Composable
 fun Cyber3DWeaponPreview(
     weapon: WeaponDef,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    yawOffset: Float = 0f,
+    pitchOffset: Float = 0f,
+    zoom: Float = 1.0f,
+    autoRotate: Boolean = true
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val renderer = remember {
         Cyber3DRenderer(context.applicationContext, Cyber3DRenderer.RenderMode.WEAPON_PREVIEW, null)
     }
-    LaunchedEffect(weapon) {
+    LaunchedEffect(weapon, yawOffset, pitchOffset, zoom, autoRotate) {
         renderer.previewWeapon = weapon
+        renderer.previewYawOffset = yawOffset
+        renderer.previewPitchOffset = pitchOffset
+        renderer.previewZoom = zoom.coerceIn(0.65f, 2.0f)
+        renderer.weaponAutoRotate = autoRotate
     }
     val glView = remember {
         GLSurfaceView(context).apply {
